@@ -29,7 +29,7 @@ separadas no [relatório de presets nativos](native-image-route-1.3.4.md).
 | Ferramenta | Evidência desta checagem | Verificação / limite principal |
 | --- | --- | --- |
 | `who_am_i` | chamada real gratuita | Identidade OAuth/web da conta em uso conferida; complemento Blender isolado pelo guard |
-| `balance` | chamada real gratuita | Saldo real antes/depois: 2.645 |
+| `balance` | chamada real gratuita | Saldo consultado antes/depois e confirmado inalterado; valor privado omitido |
 | `auth_login_web` | simulação offline/mocks | Handler original com bridge mock; delegação de login verificada |
 | `oauth_status` | chamada real gratuita | Estado de conexão real consultado |
 | `oauth_login` | simulação offline/mocks | Handler original com OAuth mock; nenhuma autenticação real |
