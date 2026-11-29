@@ -114,7 +114,7 @@ class BridgeFallbackTests(unittest.TestCase):
     @patch('hi3d_studio_mcp.web_bridge.download_https_file')
     def test_download_fallback_uses_guarded_studio_downloader(self, download):
         r = self.web.query_task('task', download=True, name='fixture', out_dir='/fixture')
-        self.assertEqual(r['files']['model'], '/fixture/fixture.glb')
+        self.assertEqual(Path(r['files']['model']), Path('/fixture') / 'fixture.glb')
         self.assertEqual(download.call_count, 2)
         self.assertEqual(download.call_args_list[0].args, (RECORD['model3DGlbUrl'], Path('/fixture/fixture.glb')))
         self.web._run_json.assert_called_once()

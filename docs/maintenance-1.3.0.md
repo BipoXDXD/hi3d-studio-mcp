@@ -23,6 +23,9 @@ files; earlier dated documents remain historical evidence for their own commits.
   10 existing end-to-end tests and 10 scope regressions, including both new
   multi-scene export cases.
 - Version metadata and local documentation links passed the repository checker.
+- The first Windows CI run exposed a POSIX-only path assertion in an existing
+  downloader test. It now compares `Path` values, preserving the exact expected
+  destination while accepting the platform's directory separator.
 - Two independent probes of the previously installed 1.2.0 package confirmed its
   60-tool stdio catalog and script/path guards, and reproduced malformed Unicode
   and multi-scene export failures. Those probes were not presented as tests of
