@@ -12,6 +12,7 @@ import atexit
 from dataclasses import dataclass
 import json
 import os
+import queue
 from pathlib import Path
 import shutil
 import subprocess
@@ -119,6 +120,7 @@ class BlenderDriver:
         self._req_id = 0
         self._stderr_tail: list[str] = []
         self._stderr_thread: threading.Thread | None = None
+        self._stdout_packets: queue.Queue[str | None] = queue.Queue()
         self._session_opened = False
         atexit.register(self.stop)
 
@@ -163,6 +165,15 @@ class BlenderDriver:
         except Exception:  # noqa: BLE001
             return
 
+    @staticmethod
+    def _drain_stdout(stream: Any, packets: queue.Queue[str | None]) -> None:
+        try:
+            for line in stream:
+                if line.startswith(PROTO_PREFIX):
+                    packets.put(line)
+        finally:
+            packets.put(None)
+
     def _start_locked(self) -> None:
         if self._is_alive():
             return
@@ -179,7 +190,7 @@ class BlenderDriver:
         src_root = str(Path(__file__).resolve().parent.parent)
         env = os.environ.copy()
         existing_pp = env.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = f"{src_root}:{existing_pp}" if existing_pp else src_root
+        env["PYTHONPATH"] = f"{src_root}{os.pathsep}{existing_pp}" if existing_pp else src_root
 
         if backend.kind == "app":
             cmd = [
@@ -212,6 +223,12 @@ class BlenderDriver:
             daemon=True,
         )
         self._stderr_thread.start()
+        self._stdout_packets = queue.Queue()
+        threading.Thread(
+            target=self._drain_stdout,
+            args=(self._proc.stdout, self._stdout_packets),
+            daemon=True,
+        ).start()
 
         # Wait for ready handshake event
         ready = self._read_packet_locked(timeout_s=45)
@@ -232,15 +249,15 @@ class BlenderDriver:
         assert self._proc is not None and self._proc.stdout is not None
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
-            if self._proc.poll() is not None:
+            try:
+                line = self._stdout_packets.get(timeout=max(0, deadline - time.monotonic()))
+            except queue.Empty:
+                break
+            if line is None:
                 tail = "\n".join(self._stderr_tail[-15:])
                 raise ToolError(
                     f"Blender executor exited unexpectedly (code {self._proc.returncode}).\n{tail}"
                 )
-            line = self._proc.stdout.readline()
-            if not line:
-                time.sleep(0.02)
-                continue
             stripped = line.strip()
             if not stripped.startswith(PROTO_PREFIX):
                 continue
@@ -249,7 +266,7 @@ class BlenderDriver:
                 pkt = json.loads(payload_str)
             except json.JSONDecodeError:
                 continue
-            if pkt.get("event") == "log":
+            if not isinstance(pkt, dict) or pkt.get("event") == "log":
                 continue
             return pkt
         raise ToolError(f"Timed out waiting for Blender executor response after {timeout_s}s")
@@ -272,8 +289,9 @@ class BlenderDriver:
             self.stop_locked()
             raise ToolError("Lost pipe to Blender executor; retry the operation.") from exc
 
+        deadline = time.monotonic() + timeout_s
         while True:
-            pkt = self._read_packet_locked(timeout_s=timeout_s)
+            pkt = self._read_packet_locked(timeout_s=max(0, deadline - time.monotonic()))
             if pkt.get("id") != rid:
                 continue
             if not pkt.get("ok"):
@@ -291,8 +309,8 @@ class BlenderDriver:
         timeout_s: float = 300,
     ) -> dict[str, Any]:
         with self._lock:
-            self._start_locked()
             try:
+                self._start_locked()
                 return self._call_raw_locked(op, args or {}, timeout_s=timeout_s)
             except ToolError:
                 # Always restart worker on timeout or unexpected death so stdio packet framing never desyncs

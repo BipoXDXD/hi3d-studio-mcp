@@ -931,6 +931,8 @@ def op_export(
             filepath=path,
             export_format="GLB" if fmt == "glb" else "GLTF_SEPARATE",
             use_selection=True,
+            # Selection is per view layer; other scenes can retain selected objects.
+            use_active_scene=True,
             export_apply=gltf_apply,
             export_skins=bool(armatures),
             export_def_bones=bool(armatures),

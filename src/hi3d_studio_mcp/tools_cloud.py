@@ -258,7 +258,10 @@ def build_cloud_tools(
             raise ToolInputError("task_id is required")
         if args.get("recovered_model_path"):
             recovery.remember_model(task_id, ctx.resolve_path(args["recovered_model_path"], must_exist=True))
-        res = recovery.query("get_task_outputs", task_id, timeout_s=120, allow_cached=args.get("allow_cached", True))
+        # Bind downloaded outputs to the identity that requested them, not a later login.
+        original_user_id = recovery.account_id() if args.get("download") or args.get("auto_load") else None
+        res = recovery.query("get_task_outputs", task_id, timeout_s=120, allow_cached=args.get("allow_cached", True),
+                             expected_user_id=original_user_id)
         if res.get("degraded"):
             return recovery.materialize(res, args, blender)
         attachments: list[ImageAttachment] = []
@@ -287,13 +290,14 @@ def build_cloud_tools(
                     model_candidates.sort(key=lambda x: x[0])
                     _, model_url, model_ext = model_candidates[0]
             if isinstance(model_url, str) and _is_url(model_url):
-                fp = out_dir / f"{prefix}{model_ext}"
+                fp = ctx.resolve_path(out_dir / f"{prefix}{model_ext}")
                 download_https_file(model_url, fp)
                 saved.append(str(fp))
                 res["model_file"] = str(fp)
                 if model_ext == ".glb":
                     try:
-                        recovery.remember_model(task_id, fp, {**res, "task_id": task_id})
+                        recovery.remember_model(task_id, fp, {**res, "task_id": task_id},
+                                                expected_user_id=original_user_id)
                     except (ToolError, OSError, ValueError) as exc:
                         res["cache_warning"] = f"Output downloaded, but local recovery registration failed: {exc}"
                 if args.get("auto_load"):
@@ -482,102 +486,126 @@ def build_cloud_tools(
                 "text_to_3d spends subscription credits for BOTH 2D concept + 3D generation. "
                 "Pass confirmed=true after user approval."
             )
-        img_res = oauth.call_tool(
-            "create_image_generation",
-            {
-                "prompt": prompt,
-                "operation": "text_to_image",
-                "model_name": args.get("image_model", "Nano-Banana 2"),
-                "multi_view": bool(args.get("multi_view", True)),
-                "aspect_ratio": "1:1",
-                **({"style": args["style"]} if args.get("style") else {}),
-            },
-            timeout_s=240,
-        )
-        img_task_id = img_res.get("task_id") or (img_res.get("task") or {}).get("task_id")
-        if not img_task_id:
-            raise ToolError(f"2D concept generation did not return task_id: {img_res}")
-
-        # Wait for 2D task completion if it returned an async non-terminal state
-        img_status = str(
-            img_res.get("status")
-            or img_res.get("state")
-            or (img_res.get("task") or {}).get("status")
-            or ""
-        ).lower()
-        if img_status not in ("succeeded", "success", "completed", "done"):
-            img_res = _poll_oauth_task(
-                str(img_task_id),
-                poll_interval_s=3.0,
-                poll_timeout_s=int(args.get("image_timeout_s", 300)),
+        img_task_id = None
+        gen_task_id = None
+        quote_id = None
+        stage = "submit_2d"
+        try:
+            img_res = oauth.call_tool(
+                "create_image_generation",
+                {
+                    "prompt": prompt,
+                    "operation": "text_to_image",
+                    "model_name": args.get("image_model", "Nano-Banana 2"),
+                    "multi_view": bool(args.get("multi_view", True)),
+                    "aspect_ratio": "1:1",
+                    **({"style": args["style"]} if args.get("style") else {}),
+                },
+                timeout_s=240,
             )
+            img_task_id = img_res.get("task_id") or (img_res.get("task") or {}).get("task_id")
+            if not img_task_id:
+                raise ToolError(f"2D concept generation did not return task_id: {img_res}")
 
-        # Quote 3D generation from the completed 2D task
-        quote_args: dict[str, Any] = {
-            "version": args.get("version", "v3.0"),
-            "model_type": args.get("model_type", "high_quality"),
-            "generation_type": args.get("generation_type", "model_with_texture"),
-            "pbr": bool(args.get("pbr", True)),
-            "license": args.get("license", "private"),
-        }
-        if args.get("multi_view", True):
-            # Inspect actual number of generated 2D image assets (1..4) to avoid out-of-range indexes
-            img_assets = [
-                a for a in (img_res.get("assets") or [])
-                if isinstance(a, dict) and str(a.get("format") or "").upper() in ("PNG", "JPG", "JPEG", "WEBP")
-            ]
-            n_views = min(4, len(img_assets)) if img_assets else 4
-            if n_views > 1:
-                quote_args["source_images"] = [{"task_id": img_task_id, "image_index": i} for i in range(n_views)]
+            stage = "poll_2d"
+            # Wait for 2D task completion if it returned an async non-terminal state
+            img_status = str(
+                img_res.get("status")
+                or img_res.get("state")
+                or (img_res.get("task") or {}).get("status")
+                or ""
+            ).lower()
+            if img_status not in ("succeeded", "success", "completed", "done"):
+                img_res = _poll_oauth_task(
+                    str(img_task_id),
+                    poll_interval_s=3.0,
+                    poll_timeout_s=int(args.get("image_timeout_s", 300)),
+                )
+
+            stage = "quote_3d"
+            # Quote 3D generation from the completed 2D task
+            quote_args: dict[str, Any] = {
+                "version": args.get("version", "v3.0"),
+                "model_type": args.get("model_type", "high_quality"),
+                "generation_type": args.get("generation_type", "model_with_texture"),
+                "pbr": bool(args.get("pbr", True)),
+                "license": args.get("license", "private"),
+            }
+            if args.get("multi_view", True):
+                # Inspect actual number of generated 2D image assets (1..4) to avoid out-of-range indexes
+                img_assets = [
+                    a for a in (img_res.get("assets") or [])
+                    if isinstance(a, dict) and str(a.get("format") or "").upper() in ("PNG", "JPG", "JPEG", "WEBP")
+                ]
+                n_views = min(4, len(img_assets)) if img_assets else 4
+                if n_views > 1:
+                    quote_args["source_images"] = [{"task_id": img_task_id, "image_index": i} for i in range(n_views)]
+                else:
+                    quote_args["source_task_id"] = img_task_id
             else:
                 quote_args["source_task_id"] = img_task_id
-        else:
-            quote_args["source_task_id"] = img_task_id
 
-        quote_res = oauth.call_tool("quote_generation", quote_args, timeout_s=60)
-        quote_id = quote_res.get("quote_id")
-        if not quote_id:
-            raise ToolError(f"quote_generation did not return quote_id: {quote_res}")
+            quote_res = oauth.call_tool("quote_generation", quote_args, timeout_s=60)
+            quote_id = quote_res.get("quote_id")
+            if not quote_id:
+                raise ToolError(f"quote_generation did not return quote_id: {quote_res}")
 
-        gen_res = oauth.call_tool(
-            "create_generation",
-            {"quote_id": quote_id, "confirmed": True},
-            timeout_s=120,
-        )
-        gen_task_id = gen_res.get("task_id") or (gen_res.get("task") or {}).get("task_id")
-
-        outputs_res: Any = None
-        if gen_task_id and (args.get("poll") or args.get("download") or args.get("auto_load")):
-            _poll_oauth_task(
-                str(gen_task_id),
-                poll_interval_s=8.0,
-                poll_timeout_s=int(args.get("poll_timeout_s", 1200)),
+            stage = "submit_3d"
+            gen_res = oauth.call_tool(
+                "create_generation",
+                {"quote_id": quote_id, "confirmed": True},
+                timeout_s=120,
             )
-            if args.get("download") or args.get("auto_load"):
-                out_raw = handle_get_task_outputs(
-                    {
-                        "task_id": str(gen_task_id),
-                        "download": True,
-                        "auto_load": bool(args.get("auto_load", False)),
-                        "out": args.get("out"),
-                        "name": args.get("name"),
-                    }
-                )
-                outputs_res = out_raw.payload if isinstance(out_raw, MultimodalResult) else out_raw
+            gen_task_id = gen_res.get("task_id") or (gen_res.get("task") or {}).get("task_id")
 
-        return {
-            "billing_source": "main_site_personal_points",
-            "image_task_id": img_task_id,
-            "generation_task_id": gen_task_id,
-            "quote": quote_res,
-            "generation": gen_res,
-            "outputs": outputs_res,
-            "next_step": (
-                "Done — model downloaded/loaded."
-                if outputs_res is not None
-                else "Poll with `oauth_get_task(task_id=..., poll=true, download=true, auto_load=true)`."
-            ),
-        }
+            if not gen_task_id:
+                raise ToolError(f"3D generation did not return task_id: {gen_res}")
+
+            stage = "poll_3d"
+            outputs_res: Any = None
+            if gen_task_id and (args.get("poll") or args.get("download") or args.get("auto_load")):
+                _poll_oauth_task(
+                    str(gen_task_id),
+                    poll_interval_s=8.0,
+                    poll_timeout_s=int(args.get("poll_timeout_s", 1200)),
+                )
+                if args.get("download") or args.get("auto_load"):
+                    stage = "download_or_load_3d"
+                    out_raw = handle_get_task_outputs(
+                        {
+                            "task_id": str(gen_task_id),
+                            "download": True,
+                            "auto_load": bool(args.get("auto_load", False)),
+                            "out": args.get("out"),
+                            "name": args.get("name"),
+                        }
+                    )
+                    outputs_res = out_raw.payload if isinstance(out_raw, MultimodalResult) else out_raw
+
+            return {
+                "billing_source": "main_site_personal_points",
+                "image_task_id": img_task_id,
+                "generation_task_id": gen_task_id,
+                "quote": quote_res,
+                "generation": gen_res,
+                "outputs": outputs_res,
+                "next_step": (
+                    "Done — model downloaded/loaded."
+                    if outputs_res is not None
+                    else "Poll with `oauth_get_task(task_id=..., poll=true, download=true, auto_load=true)`."
+                ),
+            }
+        except Exception as exc:
+            # Preserve accepted work even when a later read/download fails.
+            # An ambiguous submission failure must not trigger another paid call.
+            raise ToolError(
+                f"text_to_3d failed at stage={stage}; "
+                f"image_task_id={img_task_id!r}; generation_task_id={gen_task_id!r}; "
+                f"quote_id={quote_id!r}. Original error: {exc}. "
+                "Do not resubmit the text_to_3d pipeline or replay a paid submission. "
+                "Use oauth_get_task/get_task_outputs with the known task IDs to recover. "
+                "If a submission returned no task ID, inspect list_tasks before any further paid action."
+            ) from exc
 
     return [
         ToolDefinition(

@@ -34,30 +34,28 @@ class WorkspaceContext:
 
     @property
     def state_dir(self) -> Path:
-        path = self.workspace / ".hi3d"
-        path.mkdir(parents=True, exist_ok=True)
-        return path
+        return self._ensure_directory(self.workspace / ".hi3d")
 
     @property
     def session_file(self) -> Path:
-        return self.state_dir / "session.blend"
+        return self.resolve_path(self.state_dir / "session.blend")
 
     @property
     def renders_dir(self) -> Path:
-        path = self.state_dir / "renders"
-        path.mkdir(parents=True, exist_ok=True)
-        return path
+        return self._ensure_directory(self.state_dir / "renders")
 
     @property
     def checkpoints_dir(self) -> Path:
-        path = self.state_dir / "checkpoints"
-        path.mkdir(parents=True, exist_ok=True)
-        return path
+        return self._ensure_directory(self.state_dir / "checkpoints")
 
     @property
     def out_dir(self) -> Path:
         raw = os.environ.get("HI3D_OUT_DIR")
-        path = Path(raw).expanduser().resolve() if raw else (self.workspace / "hi3d-out")
+        return self._ensure_directory(raw or (self.workspace / "hi3d-out"))
+
+    def _ensure_directory(self, raw: str | Path) -> Path:
+        # Validate before mkdir, including environment overrides and symlinks.
+        path = self.resolve_path(raw)
         path.mkdir(parents=True, exist_ok=True)
         return path
 
@@ -81,6 +79,4 @@ class WorkspaceContext:
         return resolved
 
     def resolve_optional_out_dir(self, raw_dir: str | None) -> Path:
-        target = self.resolve_path(raw_dir) if raw_dir else self.out_dir
-        target.mkdir(parents=True, exist_ok=True)
-        return target
+        return self._ensure_directory(raw_dir) if raw_dir else self.out_dir

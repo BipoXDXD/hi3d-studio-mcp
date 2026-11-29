@@ -157,7 +157,7 @@ class RecoveryTests(unittest.TestCase):
             if name == 'create_image_generation': return {'task_id':self.task_id,'status':'running'}
             return self.remote(name,args,**kw)
         self.oauth.call_tool.side_effect=responses
-        with self.assertRaises(OAuthToolError):
+        with self.assertRaises(ToolError):
             self.registry.get('text_to_3d').handler({'prompt':'fixture','confirmed':True})
         self.assertEqual([c.args[0] for c in self.oauth.call_tool.call_args_list], ['create_image_generation','get_task'])
 
@@ -165,6 +165,112 @@ class RecoveryTests(unittest.TestCase):
         self.register()
         confined=WorkspaceContext(Path(self.tmp.name)/'sub',allow_any_path=False)
         with self.assertRaises(ToolInputError): TaskRecovery(self.oauth,confined).remember_model(self.task_id,self.path)
+
+    def test_live_registration_requires_original_account(self):
+        with self.assertRaises(ToolInputError):
+            self.recovery.remember_model(self.task_id, self.path, self.task)
+        self.user_id = 'c_two'
+        with self.assertRaises(ToolError):
+            self.recovery.remember_model(self.task_id, self.path, self.task, expected_user_id='c_one')
+        self.assertFalse(self.recovery._path('c_two', self.task_id).exists())
+
+    def test_live_registration_rejects_explicit_different_owner(self):
+        with self.assertRaises(ToolError):
+            self.recovery.remember_model(self.task_id, self.path, {**self.task, 'user_id': 'c_two'},
+                                         expected_user_id=self.user_id)
+        self.assertFalse(self.recovery._path(self.user_id, self.task_id).exists())
+
+    def test_switch_during_history_cannot_register_or_recover(self):
+        def responses(name, args, **kw):
+            if name == 'list_tasks':
+                self.user_id = 'c_two'
+                return {'tasks': [self.task]}
+            return self.remote(name, args, **kw)
+        self.oauth.call_tool.side_effect = responses
+        with self.assertRaisesRegex(ToolError, 'account changed'):
+            self.register()
+        self.user_id = 'c_one'
+        with self.assertRaisesRegex(ToolError, 'account changed'):
+            self.call('oauth_get_task')
+        self.assertFalse(self.recovery._path('c_one', self.task_id).exists())
+        self.assertFalse(self.recovery._path('c_two', self.task_id).exists())
+
+    def test_switch_during_live_query_stops_before_download(self):
+        def responses(name, args, **kw):
+            if name == 'get_task_outputs':
+                self.user_id = 'c_two'
+                return {'task_id': self.task_id, 'model_url': 'https://example.test/model.glb'}
+            return self.remote(name, args, **kw)
+        self.oauth.call_tool.side_effect = responses
+        with patch('hi3d_studio_mcp.tools_cloud.download_https_file') as download:
+            with self.assertRaisesRegex(ToolError, 'account changed'):
+                self.call('get_task_outputs', download=True)
+            download.assert_not_called()
+
+    def test_download_registers_original_account_without_history_lookup(self):
+        def responses(name, args, **kw):
+            if name == 'get_task_outputs':
+                return {'task_id': self.task_id, 'model_url': 'https://example.test/model.glb'}
+            if name == 'list_tasks':
+                raise AssertionError('Live download must not query history')
+            return self.remote(name, args, **kw)
+        self.oauth.call_tool.side_effect = responses
+        def download(url, dest):
+            triangle(dest)
+        with patch('hi3d_studio_mcp.tools_cloud.download_https_file', side_effect=download):
+            result = self.call('get_task_outputs', download=True)
+        self.assertNotIn('cache_warning', result)
+        self.assertIsNotNone(self.recovery._local('c_one', self.task_id))
+
+    def test_switch_during_download_does_not_poison_new_account_cache(self):
+        def responses(name, args, **kw):
+            if name == 'get_task_outputs':
+                return {'task_id': self.task_id, 'model_url': 'https://example.test/model.glb'}
+            return self.remote(name, args, **kw)
+        self.oauth.call_tool.side_effect = responses
+        def download(url, dest):
+            triangle(dest)
+            self.user_id = 'c_two'
+        with patch('hi3d_studio_mcp.tools_cloud.download_https_file', side_effect=download):
+            result = self.call('get_task_outputs', download=True)
+        self.assertIn('account changed', result['cache_warning'])
+        self.assertFalse(self.recovery._path('c_one', self.task_id).exists())
+        self.assertFalse(self.recovery._path('c_two', self.task_id).exists())
+
+    def test_confined_output_symlink_is_rejected_before_hash_or_load(self):
+        self.ctx.allow_any_path = False
+        self.register()
+        result = self.recovery.query('get_task_outputs', self.task_id, timeout_s=1)
+        out = self.ctx.workspace / 'out'; out.mkdir()
+        with tempfile.TemporaryDirectory() as external:
+            outside = Path(external) / 'copy.glb'; triangle(outside)
+            before = outside.read_bytes()
+            (out / 'copy.glb').symlink_to(outside)
+            with patch('hi3d_studio_mcp.task_recovery._digest') as digest:
+                with self.assertRaises(ToolInputError):
+                    self.recovery.materialize(result, {'download': True, 'auto_load': True,
+                                                       'out': str(out), 'name': 'copy'}, self.blender)
+                digest.assert_not_called()
+            self.assertEqual(outside.read_bytes(), before)
+            self.blender.call.assert_not_called()
+
+    def test_confined_cache_symlinks_are_not_read_or_written(self):
+        self.ctx.allow_any_path = False
+        self.register()
+        manifest = self.recovery._path(self.user_id, self.task_id)
+        original = manifest.read_bytes(); manifest.unlink()
+        with tempfile.TemporaryDirectory() as external:
+            outside = Path(external) / 'manifest.json'; outside.write_bytes(original)
+            manifest.symlink_to(outside)
+            self.assertIsNone(self.recovery._local(self.user_id, self.task_id))
+            with self.assertRaises(ToolInputError): self.register()
+            self.assertEqual(outside.read_bytes(), original)
+            manifest.unlink()
+            manifest.parent.rmdir()
+            manifest.parent.symlink_to(Path(external), target_is_directory=True)
+            self.assertIsNone(self.recovery._local(self.user_id, self.task_id))
+            with self.assertRaises(ToolInputError): self.register()
+            self.assertEqual(list(Path(external).iterdir()), [outside])
 
 
 class StructuredErrorTests(unittest.TestCase):

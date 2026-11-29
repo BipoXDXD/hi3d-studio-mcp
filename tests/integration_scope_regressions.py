@@ -1,5 +1,8 @@
 """Real Blender regressions for selected exports and alternate split modes."""
 from pathlib import Path
+import hashlib
+import json
+import struct
 import tempfile
 import unittest
 from hi3d_studio_mcp.paths import WorkspaceContext
@@ -42,6 +45,46 @@ result=True""")
         self.call("blender_export", path=str(path), format="blend")
         loaded = self.call("blender_load", path=str(path), clear=True, weld="never")
         self.assertEqual({o["name"] for o in loaded["objects"]}, {"Target", "Neighbor"})
+
+    def _check_selected_gltf_excludes_other_scene(self, fmt):
+        neighbor_file = self.root / ("neighbor-" + fmt + ".blend")
+        self.call("blender_run_script", code=f"""neighbor=bpy.data.objects['Neighbor']
+scene=bpy.data.scenes.new('NeighborScene')
+scene.collection.objects.link(neighbor)
+neighbor.select_set(True, view_layer=scene.view_layers[0])
+bpy.ops.wm.save_as_mainfile(filepath={str(neighbor_file)!r}, copy=True)
+result=True""")
+        snapshot = """result={
+'active_scene':bpy.context.scene.name,
+'scenes':{s.name:sorted(o.name for o in s.objects) for s in bpy.data.scenes},
+'meshes':{o.name:{'matrix':[list(row) for row in o.matrix_world],
+ 'vertices':[list(v.co) for v in o.data.vertices],
+ 'faces':[list(p.vertices) for p in o.data.polygons]}
+ for o in bpy.data.objects if o.type=='MESH'}}"""
+        before = self.call("blender_run_script", code=snapshot)["result"]
+        digest = hashlib.sha256(neighbor_file.read_bytes()).digest()
+        path = self.root / ("selected-other-scene." + fmt)
+        self.call("blender_export", path=str(path), format=fmt, objects=["Target"])
+        after = self.call("blender_run_script", code=snapshot)["result"]
+        self.assertEqual(after, before)
+        self.assertEqual(hashlib.sha256(neighbor_file.read_bytes()).digest(), digest)
+        raw = path.read_bytes()
+        if fmt == "glb":
+            self.assertEqual(raw[:4], b"glTF")
+            length, kind = struct.unpack_from("<I4s", raw, 12)
+            self.assertEqual(kind, b"JSON")
+            document = json.loads(raw[20:20 + length])
+        else:
+            document = json.loads(raw)
+        self.assertEqual([node["name"] for node in document["nodes"]], ["Target"])
+        self.assertEqual(len(document["meshes"]), 1)
+        self.assertEqual([scene["name"] for scene in document["scenes"]], [before["active_scene"]])
+
+    def test_selected_glb_excludes_other_scene(self):
+        self._check_selected_gltf_excludes_other_scene("glb")
+
+    def test_selected_gltf_excludes_other_scene(self):
+        self._check_selected_gltf_excludes_other_scene("gltf")
 
     def test_failed_selected_export_cleans_temporary_scene(self):
         path = self.root / "directory.blend"

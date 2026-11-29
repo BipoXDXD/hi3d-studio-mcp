@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 from dataclasses import dataclass, field
 import json
+import math
 from pathlib import Path
 import sys
 from typing import Any, Callable, TextIO
@@ -20,6 +21,10 @@ ERR_INVALID_REQUEST = -32600
 ERR_METHOD_NOT_FOUND = -32601
 ERR_INVALID_PARAMS = -32602
 ERR_INTERNAL = -32603
+
+
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"Invalid JSON constant: {value}")
 
 SERVER_INSTRUCTIONS = (
     "Hi3D Studio MCP combines your Hi3D website subscription (zero paid Open API / AK-SK) "
@@ -140,19 +145,26 @@ class McpServer:
             return None
 
         try:
-            message = json.loads(stripped)
-        except json.JSONDecodeError as exc:
+            message = json.loads(stripped, parse_constant=_reject_json_constant)
+        except (ValueError, RecursionError) as exc:
             return json.dumps(_error_response(None, ERR_PARSE, f"Parse error: {exc}"))
 
         response = self.handle_message(message)
         if response is None:
             return None
-        return json.dumps(response, ensure_ascii=False)
+        # Escaping also keeps isolated Unicode surrogates off UTF-8 stdout.
+        return json.dumps(response, ensure_ascii=True, allow_nan=False)
 
     def handle_message(self, message: Any) -> dict[str, Any] | None:
         """Process one decoded JSON-RPC message."""
+        request_id = message.get("id") if isinstance(message, dict) else None
+        if request_id is not None and (
+            isinstance(request_id, bool)
+            or not isinstance(request_id, (str, int, float))
+            or isinstance(request_id, float) and not math.isfinite(request_id)
+        ):
+            return _error_response(None, ERR_INVALID_REQUEST, "Invalid request id")
         if not isinstance(message, dict) or message.get("jsonrpc") != JSONRPC_VERSION:
-            request_id = message.get("id") if isinstance(message, dict) else None
             return _error_response(request_id, ERR_INVALID_REQUEST, "Invalid JSON-RPC 2.0 request")
 
         method = message.get("method")
@@ -160,8 +172,7 @@ class McpServer:
             return _error_response(message.get("id"), ERR_INVALID_REQUEST, "Missing method")
 
         is_notification = "id" not in message
-        request_id = message.get("id")
-        params = message.get("params") or {}
+        params = message.get("params", {})
         if not isinstance(params, dict):
             if is_notification:
                 return None
@@ -238,29 +249,30 @@ class McpServer:
 
         try:
             outcome = tool.handler(arguments)
+            if isinstance(outcome, MultimodalResult):
+                text = _serialize_payload(outcome.payload)
+                content: list[dict[str, Any]] = [{"type": "text", "text": text}]
+                for img in outcome.images:
+                    content.append(img.to_wire())
+                result = {"content": content, "isError": False}
+            else:
+                result = _tool_text_result(_serialize_payload(outcome), is_error=False)
+            # Serialization is part of the tool boundary, not the server loop.
+            json.dumps(result, allow_nan=False)
+            return _ok_response(request_id, result)
         except ToolError as exc:
             return _ok_response(request_id, _tool_text_result(str(exc), is_error=True))
         except Exception as exc:  # noqa: BLE001 — isolate unexpected tool crash from server loop
             return _ok_response(
                 request_id,
-                _tool_text_result(f"Internal error in {name}: {exc}", is_error=True),
+                _tool_text_result(f"Internal error in {name}: {type(exc).__name__}", is_error=True),
             )
-
-        if isinstance(outcome, MultimodalResult):
-            text = _serialize_payload(outcome.payload)
-            content: list[dict[str, Any]] = [{"type": "text", "text": text}]
-            for img in outcome.images:
-                content.append(img.to_wire())
-            return _ok_response(request_id, {"content": content, "isError": False})
-
-        text = _serialize_payload(outcome)
-        return _ok_response(request_id, _tool_text_result(text, is_error=False))
 
 
 def _serialize_payload(payload: Any) -> str:
     if isinstance(payload, str):
         return payload
-    return json.dumps(payload, indent=2, ensure_ascii=False)
+    return json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False)
 
 
 def _ok_response(request_id: Any, result: dict[str, Any]) -> dict[str, Any]:

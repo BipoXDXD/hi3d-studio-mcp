@@ -89,22 +89,39 @@ class TaskRecovery:
 
     def _path(self, user_id: str, task_id: str) -> Path:
         digest = lambda value: hashlib.sha256(value.encode()).hexdigest()
-        return self.ctx.state_dir / "task-output-cache" / digest(user_id) / (digest(task_id) + ".json")
+        # Validate the complete path before creating directories or reading a manifest.
+        return self.ctx.resolve_path(self.ctx.workspace / ".hi3d" / "task-output-cache" / digest(user_id) / (digest(task_id) + ".json"))
+
+    def _check_account(self, expected_user_id: str) -> None:
+        if self.account_id() != expected_user_id:
+            raise ToolError("OAuth account changed during task recovery; operation refused")
+
+    @staticmethod
+    def _check_task_owner(task: dict[str, Any], user_id: str) -> None:
+        if task.get("user_id") is not None and task["user_id"] != user_id:
+            raise ToolError("Task owner does not match the verified OAuth account")
 
     def _history_task(self, task_id: str) -> dict[str, Any] | None:
         history = self.oauth.call_tool("list_tasks", {"limit": 50})
         return next((t for t in history.get("tasks", []) if isinstance(t, dict) and t.get("task_id") == task_id), None)
 
-    def remember_model(self, task_id: str, path: Path, task: dict[str, Any] | None = None) -> dict[str, Any]:
+    def remember_model(self, task_id: str, path: Path, task: dict[str, Any] | None = None,
+                       *, expected_user_id: str | None = None) -> dict[str, Any]:
         """Explicit registration checks ownership; callers may supply a live owned response."""
         user_id = self.account_id()
+        if expected_user_id is not None and user_id != expected_user_id:
+            raise ToolError("OAuth account changed before cache registration; operation refused")
+        if task is not None and not expected_user_id:
+            raise ToolInputError("Live task registration requires its original verified OAuth account")
         if task is None:
             task = self._history_task(task_id)
             if not task or task.get("status") not in ("succeeded", "success", "completed", "done", "finished"):
                 raise ToolInputError("Register only a succeeded task present in the active OAuth account history")
         if task.get("task_id") != task_id:
             raise ToolInputError("Local output task ID does not match the requested task")
+        self._check_task_owner(task, user_id)
         asset = _glb_info(self.ctx.resolve_path(path, must_exist=True))
+        self._check_account(user_id)
         entry = {"schema_version": 1, "user_id": user_id, "task_id": task_id,
                  "registered_at": _now(), "task": _task_metadata(task, task_id), "asset": asset}
         target = self._path(user_id, task_id)
@@ -132,17 +149,24 @@ class TaskRecovery:
         except (OSError, ValueError, KeyError, TypeError, AttributeError, ToolError):
             return None
 
-    def query(self, name: str, task_id: str, *, timeout_s: int, allow_cached: bool = True) -> dict[str, Any]:
+    def query(self, name: str, task_id: str, *, timeout_s: int, allow_cached: bool = True,
+              expected_user_id: str | None = None) -> dict[str, Any]:
         if name not in ("get_task", "get_task_outputs"):
             raise ToolInputError("TaskRecovery accepts read-only task queries only")
         try:
-            return self.oauth.call_tool(name, {"task_id": task_id}, timeout_s=timeout_s)
+            result = self.oauth.call_tool(name, {"task_id": task_id}, timeout_s=timeout_s)
+            if expected_user_id is not None:
+                self._check_account(expected_user_id)
+                self._check_task_owner(result, expected_user_id)
+            return result
         except ToolError as original:
             error = gateway_error(original)
             if error is None or not allow_cached:
                 raise
             try:
                 user_id = self.account_id()
+                if expected_user_id is not None and user_id != expected_user_id:
+                    raise ToolError("OAuth account changed during task query; operation refused")
                 local = self._local(user_id, task_id)
                 try:
                     task = self._history_task(task_id)
@@ -152,6 +176,8 @@ class TaskRecovery:
                     task = local["task"]
                 if task is None or (name == "get_task_outputs" and local is None):
                     raise ToolError("No verified local outputs or owned history entry is available")
+                self._check_task_owner(task, user_id)
+                self._check_account(user_id)
                 result = _task_metadata(task, task_id)
                 result.update({
                     "view": "task_outputs" if name == "get_task_outputs" else "task",
@@ -177,7 +203,7 @@ class TaskRecovery:
         if args.get("out") and (args.get("download") or args.get("auto_load")):
             folder = self.ctx.resolve_optional_out_dir(args["out"])
             stem = safe_filename_stem(str(args.get("name") or result["task_id"]), fallback="asset")
-            target = folder / (stem + ".glb")
+            target = self.ctx.resolve_path(folder / (stem + ".glb"))
             if target.resolve() != source:
                 if target.exists():
                     if not target.is_file() or _digest(target) != result["assets"][0]["sha256"]:

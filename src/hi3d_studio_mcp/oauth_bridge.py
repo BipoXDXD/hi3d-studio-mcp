@@ -620,6 +620,9 @@ class Hi3DOAuthBridge:
                     body_json=payload,
                     timeout_s=timeout_s,
                 )
+        if status in (400, 404) and paid_submission:
+            # Invalidate for the next explicit call; never replay this submission.
+            self._session_id = None
         if status in (400, 404) and self._session_id is not None and _retry_session and method != "initialize" and not paid_submission:
             # Remote MCP session expired — reinitialize cleanly and retry once
             self._session_id = None

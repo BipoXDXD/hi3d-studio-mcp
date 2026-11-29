@@ -1,0 +1,37 @@
+# Changelog
+
+## 1.3.0 — 2026-11-29
+
+### Fixed
+
+- Managed workspace paths now validate environment overrides and symbolic links
+  before filesystem access. Confined mode remains path validation, not a sandbox.
+- MCP contains tool-result serialization failures, rejects malformed request IDs
+  and falsey invalid parameters, and safely escapes invalid Unicode on stdout.
+- Blender response deadlines no longer block indefinitely on a silent pipe;
+  failed startup is cleaned up, and PYTHONPATH uses the platform separator.
+- OAuth invalidates an expired session for the next call without retrying the
+  current paid submission.
+- Text-to-3D failures preserve known task IDs and explain recovery without restart.
+- Cached output registration verifies account continuity and task ownership;
+  recovery validates full destination paths before reading or loading files.
+
+- Selected GLB/glTF exports are restricted to the active scene, excluding objects
+  selected in other scenes.
+
+### Maintenance
+
+- Added contributor guidance, security policy, current limitations, issue/PR
+  templates and repository checks for version consistency and documentation links.
+- CI builds the wheel and tests Linux, macOS and Windows, with current Actions
+  pinned to reviewed release commits. Added dependency update configuration.
+- Existing validation records remain dated evidence, not promises of exhaustive
+  coverage or provider availability.
+
+## 1.2.0 — previous public implementation
+
+- 60 subscription and local Blender tools.
+- Historical task recovery, OAuth retexturization guards and object-scope fixes
+  published in `5cd89fe` and `98898cd`.
+- See [operational validation](docs/validation-2026-11-29.md) and
+  [expanded options](docs/validation-options-2026-11-29.md) for evidence and limits.

@@ -8,5 +8,8 @@ build/
 .DS_Store
 .pytest_cache/
 .claude/
+.serena/
+hi3d-out/
+.ruff_cache/
 .env
 .env.*

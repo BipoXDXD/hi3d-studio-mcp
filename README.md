@@ -8,6 +8,9 @@ A local, subscription-only **Model Context Protocol (MCP)** stdio server for **H
 
 > **Community Disclaimer:** This is an independent, unofficial open-source project and is **not** affiliated with, endorsed by, or maintained by Hi3D or Blender Foundation. All Hi3D cloud operations use only your own official `hi3d.ai` website subscription session or official OAuth 2.1 flow to `https://agent.hi3d.ai/mcp`.
 
+[Installation](#installation) · [Known limitations](docs/known-limitations.md) ·
+[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
+
 ---
 
 ## Key Highlights
@@ -22,7 +25,7 @@ A local, subscription-only **Model Context Protocol (MCP)** stdio server for **H
 
 ---
 
-## Quick Installation
+## Validation and recovery
 
 ### Validation and live task recovery
 
@@ -69,6 +72,8 @@ Metadata is stored under `.hi3d/task-output-cache/`, scoped by account and task.
 It contains local paths and hashes, not OAuth tokens or signed download URLs.
 No general outage recovery is promised for a new task without known history or
 local outputs. Reload the MCP connection after installing code changes.
+
+## Installation
 
 ### Option 1: Run directly with `uvx` (recommended, zero manual venv setup)
 
@@ -181,6 +186,11 @@ The server starts and serves all schemas with only Python 3.11+ and `Pillow`. In
 
 ---
 
+Legacy `image_to_3d`, `query_task`, and task-based `download_asset` also require
+an authenticated OAuth session for the same account. The Studio verifies both
+identities before using the CLI. A web-only login still supports web identity and
+balance checks, but not these guarded task operations.
+
 ## Tool Catalog (60 Tools)
 
 ### 1. Hi3D Subscription Cloud Tools (20 tools)
@@ -240,7 +250,7 @@ The server starts and serves all schemas with only Python 3.11+ and `Pillow`. In
 | Flag | Description |
 | --- | --- |
 | `--workspace PATH` | Working directory for `.hi3d/` session state, checkpoints, renders, and default `hi3d-out/` exports. |
-| `--confine-workspace` | Restrict all local file reads and writes strictly inside `--workspace`. |
+| `--confine-workspace` | Validate managed paths against `--workspace`; combine with `--no-scripts`. This is not an OS sandbox. |
 | `--no-scripts` | Disable arbitrary Python execution in `blender_run_script`. |
 | `--list-tools` | Print the full 60-tool JSON catalog to stdout and exit. |
 | `--version` | Print the package version and exit. |
@@ -271,6 +281,14 @@ The server starts and serves all schemas with only Python 3.11+ and `Pillow`. In
 ---
 
 ## Development & Testing
+
+Current maintenance validation: **122 offline unit tests + 20 real-Blender tests**
+passed locally for 1.3.0. See [the maintenance record](docs/maintenance-1.3.0.md).
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for safe reproduction and test commands.
+CI builds and installs a wheel, checks documentation and runs offline tests plus
+the catalog on Linux (Python 3.11–3.14), macOS and Windows (Python 3.14).
+Real-Blender integration and paid cloud validation are separate from CI.
 
 Expanded option coverage: [real operations, six fixes, and remaining limits](docs/validation-options-2026-11-29.md). Verified on macOS: 89 offline unit tests plus 8 real-Blender regression tests. No software was installed for this expanded run.
 
