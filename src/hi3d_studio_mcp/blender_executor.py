@@ -439,14 +439,21 @@ def op_load(path, clear=True, name=None, merge_vertices=True, weld="auto", **_):
     elif ext == ".3mf":
         _import_3mf_into_scene(path)
     elif ext == ".blend":
-        bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+        if clear:
+            bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+        else:
+            with bpy.data.libraries.load(path, link=False) as (source, target):
+                target.objects = source.objects
+            for obj in target.objects:
+                if obj is not None and obj.name not in bpy.context.scene.objects:
+                    bpy.context.scene.collection.objects.link(obj)
     else:
         raise ValueError(f"unsupported format {ext}")
     new = [o for o in bpy.context.scene.objects if o.name not in before and o.type == "MESH"]
     if name and len(new) == 1:
         new[0].name = name
     welded = 0
-    if weld and ext not in (".blend",):
+    if weld and weld != "never" and ext not in (".blend",):
         import bmesh
 
         for o in new:
@@ -969,7 +976,29 @@ def op_export(
             apply_modifiers=apply_modifiers,
         )
     elif fmt == "blend":
-        bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
+        _no_backups()
+        if objects:
+            # Write a separate scene, without unlinking or deleting live objects.
+            export_scene = bpy.data.scenes.new("Hi3DExport")
+            try:
+                export_objects = set(objs + armatures)
+                for obj in list(export_objects):
+                    parent = obj.parent
+                    while parent is not None:
+                        export_objects.add(parent)
+                        parent = parent.parent
+                for obj in export_objects:
+                    export_scene.collection.objects.link(obj)
+                export_scene.world = bpy.context.scene.world
+                export_scene.unit_settings.system = bpy.context.scene.unit_settings.system
+                export_scene.unit_settings.scale_length = bpy.context.scene.unit_settings.scale_length
+                bpy.data.libraries.write(
+                    path, {export_scene}, path_remap="RELATIVE_ALL", compress=True,
+                )
+            finally:
+                bpy.data.scenes.remove(export_scene)
+        else:
+            bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
     else:
         raise ValueError(f"unsupported export format {fmt}")
     res = {"path": path, "bytes": os.path.getsize(path), "format": fmt, "objects": [o.name for o in objs]}
@@ -1170,6 +1199,7 @@ def op_repair(
     **_,
 ):
     import bmesh
+    import bpy
 
     fixes, skipped, steps = [], [], []
 
@@ -1258,6 +1288,7 @@ def op_repair(
         bm.to_mesh(me)
         bm.free()
         me.update()
+    bpy.context.view_layer.update()
     return {
         "fixes": sorted(set(fixes)),
         "skipped": sorted(set(skipped)),
@@ -2111,16 +2142,28 @@ def op_split_model(
     from mathutils import Euler, Vector
 
     if mode == "loose":
-        return op_split_loose(object=object)
+        res = op_split_loose(object=object, keep="all", min_faces=0)
+        res["mode"] = "loose"
+        res["exported"] = []
+        if export_dir:
+            os.makedirs(export_dir, exist_ok=True)
+            for part in res["parts"]:
+                fp = os.path.join(export_dir, f"{part['name']}.{export_format}")
+                res["exported"].append(op_export(fp, format=export_format, objects=[part["name"]]))
+        return res
     if mode == "material":
         before = totals()
         objs = mesh_objects(object)
+        if not objs:
+            raise ValueError("No mesh objects to split")
+        target_ptrs = {o.as_pointer() for o in objs}
+        untouched = {o.as_pointer() for o in mesh_objects() if o.as_pointer() not in target_ptrs}
         select_only(objs)
         bpy.ops.object.mode_set(mode="EDIT")
         bpy.ops.mesh.select_all(action="SELECT")
         bpy.ops.mesh.separate(type="MATERIAL")
         bpy.ops.object.mode_set(mode="OBJECT")
-        created = mesh_objects()
+        created = [o for o in mesh_objects() if o.as_pointer() not in untouched]
         exported = []
         if export_dir:
             os.makedirs(export_dir, exist_ok=True)

@@ -272,6 +272,8 @@ The server starts and serves all schemas with only Python 3.11+ and `Pillow`. In
 
 ## Development & Testing
 
+Expanded option coverage: [real operations, six fixes, and remaining limits](docs/validation-options-2026-11-29.md). Verified on macOS: 89 offline unit tests plus 8 real-Blender regression tests. No software was installed for this expanded run.
+
 ```bash
 # Run the full offline unit test suite (0 skips, warnings as errors)
 PYTHONPATH=src python3 -W error -m unittest discover -s tests -v
@@ -281,6 +283,7 @@ PYTHONPATH=src python3 -m hi3d_studio_mcp --list-tools
 
 # Run optional local end-to-end Blender integration tests (requires Blender installed)
 PYTHONPATH=src python3 -m unittest tests/integration_blender_e2e.py -v
+PYTHONPATH=src python3 -m unittest tests/integration_scope_regressions.py -v
 ```
 
 ---

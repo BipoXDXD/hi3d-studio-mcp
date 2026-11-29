@@ -29,7 +29,7 @@ Os testes offline não substituem as operações reais da matriz. Há regressõe
 - Preços podem mudar. Na rodada de fechamento: geometria Quality 30, texto→3D 4+5, textura sem PBR 10 e imagens adicionais 3+4+4, total 60 créditos aferido no saldo.
 - send_to_slicer abre um arquivo em aplicativo já instalado; não instala fatiadores. O lançamento real de um 3MF foi confirmado com OrcaSlicer. Fatiamento, G-code e impressão física não foram testados. Instalações de aplicativos/dependências exigem autorização explícita; a instalação temporária usada no teste foi removida.
 - depth_setup reutilizou o ambiente neural existente. Inferência real CoreML passou; não foi feito teste de instalação limpa em outros sistemas.
-- Rig automático foi validado em fixture sintética; isso não garante rig apropriado para qualquer personagem. Retopologia voxel foi executada; quad/rebake não foram incluídos.
+- A rodada inicial usou rig sintético e retopologia voxel. A [validação ampliada de opções](validation-options-2026-11-29.md) acrescenta personagem real, Rigify, Quad/rebake, formatos, presets e mais seis correções locais. Os resultados não garantem qualidade universal.
 - Nenhuma conta de produção foi desconectada. Checkpoint de teste continha apenas uma fixture e foi removido; a cena original foi restaurada.
 
 ## Matriz — 60 ferramentas Hi3D Studio
@@ -98,3 +98,7 @@ Os testes offline não substituem as operações reais da matriz. Há regressõe
 | `split_model` | Operação real | Corte planar em duas partes com pino local e exportação de GLBs; zero créditos. |
 | `text_to_3d` | Operação real paga | Pipeline OAuth completo: conceito Nano-Banana 2 (4) + Flash geometria (5); GLB baixado, 885.146 faces. |
 | `who_am_i` | Operação real | Conta 01bipo confirmada, assinatura OAuth. |
+
+## Ampliação das opções
+
+Consulte a [rodada ampliada](validation-options-2026-11-29.md): 15 tarefas pagas concluídas, seis correções locais, 89 testes unitários e oito regressões com Blender real. A matriz acima conserva a evidência da rodada inicial; não representa todos os modos atualmente exercitados.
