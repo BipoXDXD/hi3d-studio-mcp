@@ -1,5 +1,9 @@
 # Validação operacional e limitações — 29/11/2026
 
+A [revalidação independente](revalidation-2026-11-29.md) registra a repetição das
+suítes existentes, a correspondência do pacote instalado com o código publicado
+e o CI. Não repete as operações pagas nem amplia a cobertura da matriz abaixo.
+
 Ambiente observado: macOS, Python 3.14, Blender 5.3.0 e CLI Hi3D 2.1.2. Codex executou 57 ferramentas pelo MCP nativo. Para preservar as sessões principais, as três ferramentas de autenticação do mesmo registro foram executadas por JSON-RPC tools/call em MCP stdio real, em processo separado, com OAuth real, Keychain temporário e HI3D_CONFIG_DIR temporário; não houve mock nesses testes. O catálogo isolado também retornou exatamente 60 ferramentas. A implementação do fallback também foi exercitada na instalação configurada no Antigravity; não é uma validação de UI de todos os clientes anunciados.
 
 ## Correções verificadas

@@ -1,5 +1,10 @@
 # Validação ampliada de opções — 29/11/2026
 
+As correções e testes desta rodada já foram publicados no
+[commit `98898cd`](https://github.com/BipoXDXD/hi3d-studio-mcp/commit/98898cdbb8c01f9e0556f2f61712f54a0a0e41bf).
+A [revalidação independente](revalidation-2026-11-29.md) confirma novamente as
+suítes existentes e registra a verificação do código instalado e do CI.
+
 Esta rodada complementa a [matriz das 60 ferramentas](validation-2026-11-29.md). Exercita modos, formatos e presets que não estavam cobertos pela primeira operação de cada ferramenta. As chamadas de produção usam o MCP Hi3D Studio; testes de regressão usam o mesmo registro e Blender real em sessão temporária. Não é o produto cartesiano de todos os parâmetros, nem certificação de impressão física.
 
 Ambiente: macOS, Blender 5.3.0, Python 3.14. Nenhum aplicativo, pacote Python, extensão ou modelo foi instalado nesta rodada. Rigify e o ambiente neural já estavam disponíveis.

@@ -274,6 +274,11 @@ The server starts and serves all schemas with only Python 3.11+ and `Pillow`. In
 
 Expanded option coverage: [real operations, six fixes, and remaining limits](docs/validation-options-2026-11-29.md). Verified on macOS: 89 offline unit tests plus 8 real-Blender regression tests. No software was installed for this expanded run.
 
+[Independent revalidation of the published code (2026-11-29)](docs/revalidation-2026-11-29.md)
+records another successful run of those existing suites, checkout/runtime comparisons,
+and the published commit's CI result. This documentation update adds no production
+code or tests; the real-Blender regressions were run locally, not by GitHub CI.
+
 ```bash
 # Run the full offline unit test suite (0 skips, warnings as errors)
 PYTHONPATH=src python3 -W error -m unittest discover -s tests -v
