@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 from pathlib import Path
+import tempfile
 import time
 from typing import Any
 
@@ -27,6 +28,7 @@ from hi3d_studio_mcp.security import download_https_file, safe_filename_stem, va
 from hi3d_studio_mcp.web_bridge import Hi3DWebBridge
 from hi3d_studio_mcp.retexture_oauth import OAuthRetexture
 from hi3d_studio_mcp.task_recovery import TaskRecovery
+from hi3d_studio_mcp.native_image_web import NativeImageWeb
 
 
 def _is_url(value: str) -> bool:
@@ -104,6 +106,32 @@ def build_cloud_tools(
 ) -> list[ToolDefinition]:
     """Build all subscription-only Hi3D cloud tools (web session + OAuth 2.1)."""
     recovery = TaskRecovery(oauth, ctx)
+    native_images = NativeImageWeb(oauth, web, ctx)
+
+    def image_transport(args: dict[str, Any]) -> str:
+        transport = args.get("image_transport", "oauth")
+        if transport not in ("oauth", "web_native"):
+            raise ToolInputError("image_transport must be oauth or web_native")
+        return transport
+
+    def native_image_tokens(result: dict[str, Any], indexes: list[int] | None = None) -> list[str]:
+        """Bridge an owned web image into an OAuth quote, without regenerating it."""
+        assets = [a for a in result.get("assets", [])
+                  if isinstance(a, dict) and str(a.get("format", "")).upper() in ("PNG", "JPG", "JPEG", "WEBP")]
+        if result.get("status") not in ("success", "succeeded", "completed") or not assets:
+            raise ToolInputError("The native web image must finish before using it as an OAuth reference")
+        selected = list(range(min(4, len(assets)))) if indexes is None else indexes
+        if not selected or len(selected) > 4 or any(type(i) is not int or i < 0 or i >= len(assets) for i in selected):
+            raise ToolInputError("Native image reference index is out of range")
+        tokens = []
+        with tempfile.TemporaryDirectory(prefix="native-reference-", dir=ctx.state_dir) as temp:
+            for index in selected:
+                asset = assets[index]
+                ext = str(asset["format"]).lower().replace("jpeg", "jpg")
+                path = Path(temp) / f"reference-{index}.{ext}"
+                download_https_file(asset["url"], path)
+                tokens.append(oauth.upload_local_image(path))
+        return tokens
 
     def require_matching_web_account() -> None:
         """Never use a stale CLI web account after the user switches OAuth."""
@@ -185,6 +213,32 @@ def build_cloud_tools(
         for key in ("prompt", "version", "model_type", "generation_type", "pbr", "license", "source_task_id", "source_image_number", "source_images"):
             if key in args and args[key] is not None:
                 payload[key] = args[key]
+        if payload.get("source_task_id"):
+            native = native_images.query(payload["source_task_id"])
+            if native is not None:
+                if len(file_tokens) + 1 > 4:
+                    raise ToolInputError("At most four combined image references are supported")
+                number = payload.get("source_image_number", 1)
+                if type(number) is not int or number < 1:
+                    raise ToolInputError("source_image_number must be a positive integer")
+                payload["file_tokens"] = file_tokens + native_image_tokens(native, [number - 1])
+                payload.pop("source_task_id")
+                payload.pop("source_image_number", None)
+        elif payload.get("source_images"):
+            refs = payload["source_images"]
+            if not isinstance(refs, list) or len(refs) > 4:
+                raise ToolInputError("source_images supports at most four references")
+            native_results = [native_images.query(ref["task_id"]) for ref in refs]
+            if any(result is not None for result in native_results):
+                tokens = list(file_tokens)
+                if len(tokens) + len(refs) > 4:
+                    raise ToolInputError("At most four combined image references are supported")
+                for ref, result in zip(refs, native_results):
+                    if result is None:
+                        result = oauth.call_tool("get_task_outputs", {"task_id": ref["task_id"]})
+                    tokens.extend(native_image_tokens(result, [ref.get("image_index", 0)]))
+                payload["file_tokens"] = tokens
+                payload.pop("source_images")
         return oauth.call_tool("quote_generation", payload)
 
     def handle_create_generation(args: dict[str, Any]) -> dict[str, Any]:
@@ -196,7 +250,9 @@ def build_cloud_tools(
         return oauth.call_tool("create_generation", {"quote_id": quote_id, "confirmed": True})
 
     def handle_quote_image_generation(args: dict[str, Any]) -> dict[str, Any]:
-        payload = {k: v for k, v in args.items() if v is not None and k != "image_paths"}
+        if image_transport(args) == "web_native":
+            return native_images.quote(args)
+        payload = {k: v for k, v in args.items() if v is not None and k not in ("image_paths", "image_transport")}
         file_tokens = list(payload.get("file_tokens") or [])
         for img_path in args.get("image_paths") or []:
             file_tokens.append(oauth.upload_local_image(ctx.resolve_path(img_path, must_exist=True)))
@@ -208,30 +264,33 @@ def build_cloud_tools(
         prompt = args.get("prompt")
         if not prompt:
             raise ToolInputError("prompt is required")
-        payload: dict[str, Any] = {
-            "prompt": prompt,
-            "operation": args.get("operation", "text_to_image"),
-            "model_name": args.get("model_name", "Nano-Banana 2"),
-            "aspect_ratio": args.get("aspect_ratio", "1:1"),
-            "multi_view": bool(args.get("multi_view", False)),
-        }
-        if args.get("style"):
-            payload["style"] = args["style"]
-        if args.get("presets"):
-            payload["presets"] = args["presets"]
-        if args.get("source_task_id"):
-            payload["source_task_id"] = args["source_task_id"]
-        if args.get("source_image_index") is not None:
-            payload["source_image_index"] = int(args["source_image_index"])
-        if args.get("source_images"):
-            payload["source_images"] = args["source_images"]
-        file_tokens = list(args.get("file_tokens") or [])
-        for img_path in args.get("image_paths") or []:
-            file_tokens.append(oauth.upload_local_image(ctx.resolve_path(img_path, must_exist=True)))
-        if file_tokens:
-            payload["file_tokens"] = file_tokens
+        if image_transport(args) == "web_native":
+            res = native_images.submit(args)
+        else:
+            payload: dict[str, Any] = {
+                "prompt": prompt,
+                "operation": args.get("operation", "text_to_image"),
+                "model_name": args.get("model_name", "Nano-Banana 2"),
+                "aspect_ratio": args.get("aspect_ratio", "1:1"),
+                "multi_view": bool(args.get("multi_view", False)),
+            }
+            if args.get("style"):
+                payload["style"] = args["style"]
+            if args.get("presets"):
+                payload["presets"] = args["presets"]
+            if args.get("source_task_id"):
+                payload["source_task_id"] = args["source_task_id"]
+            if args.get("source_image_index") is not None:
+                payload["source_image_index"] = int(args["source_image_index"])
+            if args.get("source_images"):
+                payload["source_images"] = args["source_images"]
+            file_tokens = list(args.get("file_tokens") or [])
+            for img_path in args.get("image_paths") or []:
+                file_tokens.append(oauth.upload_local_image(ctx.resolve_path(img_path, must_exist=True)))
+            if file_tokens:
+                payload["file_tokens"] = file_tokens
 
-        res = oauth.call_tool("create_image_generation", payload, timeout_s=240)
+            res = oauth.call_tool("create_image_generation", payload, timeout_s=240)
         task_id = res.get("task_id") or (res.get("task") or {}).get("task_id")
         # Optionally save returned images to disk
         out_dir = ctx.resolve_optional_out_dir(args.get("out"))
@@ -260,8 +319,10 @@ def build_cloud_tools(
             recovery.remember_model(task_id, ctx.resolve_path(args["recovered_model_path"], must_exist=True))
         # Bind downloaded outputs to the identity that requested them, not a later login.
         original_user_id = recovery.account_id() if args.get("download") or args.get("auto_load") else None
-        res = recovery.query("get_task_outputs", task_id, timeout_s=120, allow_cached=args.get("allow_cached", True),
-                             expected_user_id=original_user_id)
+        res = native_images.query(task_id, expected_user_id=original_user_id)
+        if res is None:
+            res = recovery.query("get_task_outputs", task_id, timeout_s=120, allow_cached=args.get("allow_cached", True),
+                                 expected_user_id=original_user_id)
         if res.get("degraded"):
             return recovery.materialize(res, args, blender)
         attachments: list[ImageAttachment] = []
@@ -420,8 +481,10 @@ def build_cloud_tools(
         interval = max(2.0, float(poll_interval_s))
         last: dict[str, Any] = {}
         while True:
-            res = (recovery.query("get_task", task_id, timeout_s=60) if allow_recovery
-                   else oauth.call_tool("get_task", {"task_id": task_id}, timeout_s=60))
+            res = native_images.query(task_id)
+            if res is None:
+                res = (recovery.query("get_task", task_id, timeout_s=60) if allow_recovery
+                       else oauth.call_tool("get_task", {"task_id": task_id}, timeout_s=60))
             if res.get("degraded"):
                 res["polling_stopped"] = True
                 return res
@@ -474,6 +537,9 @@ def build_cloud_tools(
                     }
                 )
             return task_res
+        native = native_images.query(task_id)
+        if native is not None:
+            return native
         return recovery.query("get_task", task_id, timeout_s=60, allow_cached=args.get("allow_cached", True))
 
     def handle_text_to_3d(args: dict[str, Any]) -> dict[str, Any]:
@@ -491,18 +557,24 @@ def build_cloud_tools(
         quote_id = None
         stage = "submit_2d"
         try:
-            img_res = oauth.call_tool(
-                "create_image_generation",
-                {
-                    "prompt": prompt,
-                    "operation": "text_to_image",
-                    "model_name": args.get("image_model", "Nano-Banana 2"),
-                    "multi_view": bool(args.get("multi_view", True)),
-                    "aspect_ratio": "1:1",
-                    **({"style": args["style"]} if args.get("style") else {}),
-                },
-                timeout_s=240,
-            )
+            image_args = {
+                "prompt": prompt,
+                "operation": "text_to_image",
+                "model_name": args.get("image_model", "Nano-Banana 2"),
+                "multi_view": bool(args.get("multi_view", True)),
+                "aspect_ratio": "1:1",
+                **({"style": args["style"]} if args.get("style") else {}),
+            }
+            if image_transport(args) == "web_native":
+                stage = "quote_2d"
+                image_quote = native_images.quote(image_args)
+                stage = "submit_2d"
+                submission = {**image_args, "quote_id": image_quote["quote_id"], "confirmed": True}
+                if args.get("image_max_points") is not None:
+                    submission["max_points"] = args["image_max_points"]
+                img_res = native_images.submit(submission)
+            else:
+                img_res = oauth.call_tool("create_image_generation", image_args, timeout_s=240)
             img_task_id = img_res.get("task_id") or (img_res.get("task") or {}).get("task_id")
             if not img_task_id:
                 raise ToolError(f"2D concept generation did not return task_id: {img_res}")
@@ -531,19 +603,24 @@ def build_cloud_tools(
                 "pbr": bool(args.get("pbr", True)),
                 "license": args.get("license", "private"),
             }
-            if args.get("multi_view", True):
-                # Inspect actual number of generated 2D image assets (1..4) to avoid out-of-range indexes
-                img_assets = [
-                    a for a in (img_res.get("assets") or [])
-                    if isinstance(a, dict) and str(a.get("format") or "").upper() in ("PNG", "JPG", "JPEG", "WEBP")
-                ]
-                n_views = min(4, len(img_assets)) if img_assets else 4
-                if n_views > 1:
-                    quote_args["source_images"] = [{"task_id": img_task_id, "image_index": i} for i in range(n_views)]
+            if image_transport(args) == "web_native":
+                quote_args["file_tokens"] = native_image_tokens(
+                    img_res, None if args.get("multi_view", True) else [0],
+                )
+            else:
+                if args.get("multi_view", True):
+                    # Inspect actual number of generated 2D image assets (1..4) to avoid out-of-range indexes
+                    img_assets = [
+                        a for a in (img_res.get("assets") or [])
+                        if isinstance(a, dict) and str(a.get("format") or "").upper() in ("PNG", "JPG", "JPEG", "WEBP")
+                    ]
+                    n_views = min(4, len(img_assets)) if img_assets else 4
+                    if n_views > 1:
+                        quote_args["source_images"] = [{"task_id": img_task_id, "image_index": i} for i in range(n_views)]
+                    else:
+                        quote_args["source_task_id"] = img_task_id
                 else:
                     quote_args["source_task_id"] = img_task_id
-            else:
-                quote_args["source_task_id"] = img_task_id
 
             quote_res = oauth.call_tool("quote_generation", quote_args, timeout_s=60)
             quote_id = quote_res.get("quote_id")
@@ -727,10 +804,19 @@ def build_cloud_tools(
         ),
         ToolDefinition(
             name="quote_image_generation",
-            description="Free exact credit quote for 2D text-to-image, edit, or multi-view generation on your subscription.",
+            description=("Free credit quote for subscription 2D images. For native text-to-image styles use "
+                         "image_transport='web_native': verifies the same OAuth/web account and current website "
+                         "price, and returns a one-use quote_id. OAuth remains the default route."),
             input_schema={
                 "type": "object",
                 "properties": {
+                    "image_transport": {
+                        "type": "string", "enum": ["oauth", "web_native"], "default": "oauth",
+                        "description": "Choose before submission. web_native uses native numeric styles on the identity-matched website subscription; never retries through another route.",
+                    },
+                    "source_task_id": {"type": "string"},
+                    "source_image_index": {"type": "integer", "minimum": 0, "maximum": 29},
+                    "presets": {"type": "array", "items": {"type": "string"}},
                     "prompt": {"type": "string"},
                     "operation": {"type": "string", "enum": ["text_to_image", "edit"], "default": "text_to_image"},
                     "model_name": {"type": "string", "enum": ["Nano-Banana 2", "Nano-Banana-Pro", "Seedream v5.5", "GPT Image 2", "GPT Image 2.5"], "default": "Nano-Banana 2"},
@@ -748,11 +834,21 @@ def build_cloud_tools(
             name="generate_image",
             description=(
                 "Generate 2D concept art or dedicated 4-view multi-view sheets on your Hi3D subscription "
-                "(Nano-Banana 2/Pro, GPT Image 2/2.5, Seedream v5.5). Auto-saves PNGs locally and returns previews."
+                "(Nano-Banana 2/Pro, GPT Image 2/2.5, Seedream v5.5). For native style presets, choose "
+                "image_transport='web_native' BEFORE submission and supply its quote_id plus confirmed=true. "
+                "This uses the official website subscription, not an automatic retry after OAuth error 1003. "
+                "Auto-saves completed PNGs locally and returns previews."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
+                    "image_transport": {
+                        "type": "string", "enum": ["oauth", "web_native"], "default": "oauth",
+                        "description": "Choose before submission. web_native uses native numeric styles on the identity-matched website subscription; never retries through another route.",
+                    },
+                    "quote_id": {"type": "string", "description": "Required for web_native; obtained from quote_image_generation on that route."},
+                    "confirmed": {"type": "boolean", "default": False, "description": "Required true for a paid web_native submission."},
+                    "max_points": {"type": "number", "exclusiveMinimum": 0},
                     "prompt": {"type": "string"},
                     "model_name": {"type": "string", "enum": ["Nano-Banana 2", "Nano-Banana-Pro", "Seedream v5.5", "GPT Image 2", "GPT Image 2.5"], "default": "Nano-Banana 2"},
                     "aspect_ratio": {"type": "string", "enum": ["1:1", "16:9", "9:16", "4:3", "3:4"], "default": "1:1"},
@@ -772,10 +868,19 @@ def build_cloud_tools(
         ),
         ToolDefinition(
             name="edit_image",
-            description="Edit a local image or historical Hi3D task image on your Hi3D subscription.",
+            description=("Edit a local image or historical task image on your subscription. OAuth is the default. "
+                         "The explicit web_native route requires its quote_id and confirmed=true; its EDIT "
+                         "contract supports edit presets, not the five text-to-image style selectors."),
             input_schema={
                 "type": "object",
                 "properties": {
+                    "image_transport": {
+                        "type": "string", "enum": ["oauth", "web_native"], "default": "oauth",
+                        "description": "Choose before submission. web_native uses native numeric styles on the identity-matched website subscription; never retries through another route.",
+                    },
+                    "quote_id": {"type": "string", "description": "Required for web_native; obtained from quote_image_generation on that route."},
+                    "confirmed": {"type": "boolean", "default": False, "description": "Required true for a paid web_native submission."},
+                    "max_points": {"type": "number", "exclusiveMinimum": 0},
                     "prompt": {"type": "string"},
                     "style": {"type": "string", "enum": ["", "stone-sculpture", "sci-fi-armor", "steampunk", "filigree-ivory", "urban-art"]},
                     "image_paths": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
@@ -969,11 +1074,18 @@ def build_cloud_tools(
             description=(
                 "One-step subscription pipeline: generates 2D/4-view concept art -> waits for 2D completion -> "
                 "quotes -> submits Hi3D v3.0 3D generation (and optionally polls, downloads, and loads into Blender). "
-                "Uses website subscription credits only; requires confirmed=true."
+                "Uses website subscription credits only; requires confirmed=true. For native image styles set "
+                "image_transport='web_native'; the image phase uses the same-account website route, then "
+                "uploads the completed images for the OAuth 3D quote. No cross-route paid retry."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
+                    "image_transport": {
+                        "type": "string", "enum": ["oauth", "web_native"], "default": "oauth",
+                        "description": "Choose before submission. web_native uses native numeric styles on the identity-matched website subscription; never retries through another route.",
+                    },
+                    "image_max_points": {"type": "number", "exclusiveMinimum": 0, "description": "Optional cap for the native web 2D phase, separate from the 3D charge."},
                     "prompt": {"type": "string"},
                     "confirmed": {"type": "boolean"},
                     "multi_view": {"type": "boolean", "default": True},

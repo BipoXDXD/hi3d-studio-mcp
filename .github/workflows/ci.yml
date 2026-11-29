@@ -47,6 +47,7 @@ jobs:
       - name: Build and install wheel
         run: |
           python -m pip wheel --no-deps --wheel-dir dist .
+          python -c "import pathlib, zipfile; wheel = next(pathlib.Path('dist').glob('*.whl')); z = zipfile.ZipFile(wheel); assert any(p.endswith('/NOTICE.md') for p in z.namelist()), 'Third-party license missing from wheel'; z.close()"
           python -m pip install dist/*.whl
 
       - name: Run unit tests

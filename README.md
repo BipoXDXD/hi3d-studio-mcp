@@ -27,6 +27,18 @@ A local, subscription-only **Model Context Protocol (MCP)** stdio server for **H
 
 ## Validation and recovery
 
+### Native image presets (1.3.4)
+
+For the five native text-to-image style presets, use `image_transport="web_native"`
+on `quote_image_generation`, then pass its `quote_id` and `confirmed=true` to
+`generate_image` on the same route. Studio sends the website's native numeric
+style ID, keeps the original prompt, and uses the same verified subscription
+account. Query and download with `oauth_get_task` / `get_task_outputs`.
+
+This route is selected before charging; it never retries a failed OAuth
+submission. OAuth remains the default and its upstream 1003 is not claimed fixed.
+See [the controlled comparison, usage and limits](docs/native-image-route-1.3.4.md).
+
 ### Validation and live task recovery
 
 [Operational validation and limitations (2026-11-29)](docs/validation-2026-11-29.md)

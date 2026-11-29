@@ -6,6 +6,10 @@ Dated evidence is in [operational validation](validation-2026-11-29.md),
 
 ## Hi3D cloud
 
+- Studio 1.3.4 provides an explicit [website-native image route](native-image-route-1.3.4.md)
+  for numeric style presets: use `image_transport="web_native"` on both quote and
+  generation. This uses the same subscription account and requires its existing
+  web session. It is not a change to the provider's remote OAuth gateway.
 - Native 2D style presets via OAuth returned error `1003` in two historical
   submissions. Native selectors are forwarded unchanged again in 1.3.2; the
   blanket block and prompt substitute from 1.3.1 have been removed. The upstream

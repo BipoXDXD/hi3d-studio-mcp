@@ -1,5 +1,14 @@
 # Native OAuth image styles: unresolved upstream error 1003
 
+## Working route provided by Studio 1.3.4
+
+The website rejects style slugs with the explicit error `style must be one of
+[1, 2, 3, 4, 5]`. A controlled request changing only the value to numeric `1`
+completed successfully. Studio integrates this native contract through explicit
+`image_transport="web_native"`, one-use quotes and existing task/output tools.
+See [usage and validation](native-image-route-1.3.4.md). This does not claim that
+the provider's OAuth gateway implementation has changed.
+
 ## Follow-up in 1.3.3
 
 Four additional free quote probes distinguish visual styles from edit presets.

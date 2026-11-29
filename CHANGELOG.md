@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.4 — 2026-11-29
+
+### Fixed
+
+- Add explicit `image_transport="web_native"` for the website's numeric native
+  image styles. Quote and submit use the same validated contract and account;
+  prompts are unchanged. OAuth remains the default, with no automatic paid retry.
+- Persist one-use quotes and account-bound task receipts. Existing MCP task and
+  output tools can query/download these jobs without OAuth gateway history.
+- Bridge native image references into OAuth 3D quotes and the text-to-3D pipeline.
+  See [the native route, evidence and limits](docs/native-image-route-1.3.4.md).
+- Validate all five native presets with actual installed-MCP generations, live
+  queries and downloads; add 41 offline regressions (193 total tests).
+
 ## 1.3.3 — 2026-11-29
 
 ### Fixed
