@@ -31,6 +31,10 @@ Dated evidence is in [operational validation](validation-2026-11-29.md),
   not run paid generations or certify printing/embroidery hardware.
 - Rigging and retopology success do not guarantee artistic quality, exact counts,
   printability of every input or fit of physical connectors.
+- Automatic rig weights can deform loose garments poorly and need asset-specific
+  repair. GLB/glTF now preserves all influences by default; consumers limited to
+  four influences need explicit compatibility export and visual inspection.
+  See [the rig/export regressions](skin-export-and-diagnostics-1.3.3.md).
 - Slicer handoff requires an installed application. It does not install one or
   validate G-code. Optional neural/rendering dependencies need installation approval.
 - Path confinement is not a sandbox; see [Security](../SECURITY.md).

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.3 — 2026-11-29
+
+### Fixed
+
+- Preserve all GLB/glTF skin influences by default instead of silently truncating
+  them to four. Expose explicit four-influence compatibility mode with a warning.
+- Preserve selected gateway correlation metadata in MCP errors for diagnosis.
+  Native OAuth error 1003 remains unresolved; no generation fallback is added.
+- Add real-Blender export/reimport regressions and offline diagnostic tests.
+  See [evidence and limits](docs/skin-export-and-diagnostics-1.3.3.md).
+
 ## 1.3.2 — 2026-11-29
 
 ### Fixed

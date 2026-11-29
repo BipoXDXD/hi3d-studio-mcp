@@ -1,5 +1,20 @@
 # Native OAuth image styles: unresolved upstream error 1003
 
+## Follow-up in 1.3.3
+
+Four additional free quote probes distinguish visual styles from edit presets.
+Edit without a reference and a text-to-image request using an edit preset were
+rejected. With an existing reference, both `style="stone-sculpture"` and the
+separate `presets=["To Grayscale"]` were preserved and quoted successfully.
+No submission followed; the balance was unchanged. This verifies the quote
+contract, not the native generator's execution.
+
+The bridge also discarded correlation headers and JSON-RPC `error.data`.
+Selected metadata now reaches the MCP error response; the original error text
+is retained. Existing historical 1003 structured bodies already survived the
+bridge, so this is a diagnostic improvement rather than a demonstrated upstream
+fix. The [1.3.3 evidence](skin-export-and-diagnostics-1.3.3.md) separates these results.
+
 ## Current behavior in 1.3.2
 
 Native style selectors are restored. Studio forwards the selected slug and the

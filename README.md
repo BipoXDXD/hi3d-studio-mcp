@@ -285,7 +285,12 @@ balance checks, but not these guarded task operations.
 See the [individual 60-handler matrix](docs/coverage-1.3.0.md) for real operations,
 mocks and remaining limits.
 
-Current offline validation: **134 unit tests passed** after
+Version 1.3.3 adds [skin export and diagnostic regressions](docs/skin-export-and-diagnostics-1.3.3.md).
+Validation: **152 offline tests** and **13 real-Blender regressions** passed.
+GLB/glTF now preserves all skin influences by default; `all_influences=false`
+explicitly requests four-influence compatibility and may change deformation.
+
+The 1.3.2 offline validation recorded **134 unit tests passed** after
 [restoring native image-style selectors](docs/oauth-image-styles.md). Native
 OAuth error 1003 remains unresolved. The earlier
 **27 real-Blender tests** are recorded in [the maintenance record](docs/maintenance-1.3.0.md).
@@ -312,6 +317,7 @@ PYTHONPATH=src python3 -m hi3d_studio_mcp --list-tools
 # Run optional local end-to-end Blender integration tests (requires Blender installed)
 PYTHONPATH=src python3 -m unittest tests/integration_blender_e2e.py -v
 PYTHONPATH=src python3 -m unittest tests/integration_scope_regressions.py -v
+PYTHONPATH=src python3 -m unittest discover -s tests -p integration_skin_export.py -v
 ```
 
 ---
