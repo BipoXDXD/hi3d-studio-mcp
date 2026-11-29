@@ -1270,25 +1270,26 @@ def op_repair(
 def op_split_loose(min_faces=50, keep="all", n=None, rename_prefix=None, object=None, **_):
     bpy = bpy_mod()
     objs = mesh_objects(object)
+    untouched = {o.as_pointer() for o in mesh_objects() if o not in objs}
     select_only(objs)
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.mesh.separate(type="LOOSE")
     bpy.ops.object.mode_set(mode="OBJECT")
-    parts = sorted(mesh_objects(), key=lambda o: -len(o.data.polygons))
+    parts = sorted((o for o in mesh_objects() if o.as_pointer() not in untouched), key=lambda o: -len(o.data.polygons))
     removed = 0
     for o in list(parts):
         if len(o.data.polygons) < int(min_faces):
             bpy.data.objects.remove(o, do_unlink=True)
             removed += 1
-    parts = sorted(mesh_objects(), key=lambda o: -len(o.data.polygons))
+    parts = sorted((o for o in mesh_objects() if o.as_pointer() not in untouched), key=lambda o: -len(o.data.polygons))
     if keep == "largest":
         for o in parts[1:]:
             bpy.data.objects.remove(o, do_unlink=True)
     elif keep == "top_n" and n:
         for o in parts[int(n) :]:
             bpy.data.objects.remove(o, do_unlink=True)
-    parts = sorted(mesh_objects(), key=lambda o: -len(o.data.polygons))
+    parts = sorted((o for o in mesh_objects() if o.as_pointer() not in untouched), key=lambda o: -len(o.data.polygons))
     if rename_prefix:
         for i, o in enumerate(parts):
             o.name = f"{rename_prefix}{i + 1}"
@@ -1880,7 +1881,7 @@ def op_image_to_relief(
             bpy.data.images.remove(hm)
             exported = {"path": out_abs, "bytes": os.path.getsize(out_abs), "format": fmt}
         else:
-            exported = op_export(export_path, format=fmt)
+            exported = op_export(export_path, format=fmt, objects=[obj.name])
 
     return {
         "object": obj.name,
@@ -2508,7 +2509,7 @@ def op_multicolor_model(
     exported = None
     if export_path:
         fmt = (export_format or os.path.splitext(export_path)[1].lstrip(".") or "3mf").lower()
-        exported = op_export(export_path, format=fmt, threemf_mode=threemf_mode)
+        exported = op_export(export_path, format=fmt, threemf_mode=threemf_mode, objects=[o.name for o in objs])
 
     return {"multicolor": report, "exported": exported}
 
@@ -3240,7 +3241,8 @@ def op_maker_preset(
             f"Unknown preset {preset!r}; choose fridge_magnet, keychain, tabletop_mini_32mm, tabletop_mini_75mm, or display_figurine"
         )
 
-    details["print_audit"] = op_print_audit()
+    details["print_audit"] = op_print_audit(object=target.name)
+    details["print_audit_scope"] = target.name
     return details
 
 

@@ -25,6 +25,8 @@ from hi3d_studio_mcp.protocol import (
 )
 from hi3d_studio_mcp.security import download_https_file, safe_filename_stem, validate_https_url
 from hi3d_studio_mcp.web_bridge import Hi3DWebBridge
+from hi3d_studio_mcp.retexture_oauth import OAuthRetexture
+from hi3d_studio_mcp.task_recovery import TaskRecovery
 
 
 def _is_url(value: str) -> bool:
@@ -101,10 +103,32 @@ def build_cloud_tools(
     ctx: WorkspaceContext,
 ) -> list[ToolDefinition]:
     """Build all subscription-only Hi3D cloud tools (web session + OAuth 2.1)."""
+    recovery = TaskRecovery(oauth, ctx)
+
+    def require_matching_web_account() -> None:
+        """Never use a stale CLI web account after the user switches OAuth."""
+        if oauth.status().get("authenticated") is not True:
+            raise ToolError("Connect Hi3D OAuth first; legacy web fallback is not permitted without verifying the account.")
+        account = oauth.call_tool("get_account_context", {})
+        profile = (web.who_am_i().get("profile") or {})
+        oauth_id = str(account.get("user_id") or "").removeprefix("c_")
+        web_id = str(profile.get("userId") or "").removeprefix("c_")
+        if not oauth_id or not web_id or oauth_id != web_id:
+            raise ToolError("Legacy Hi3D CLI web session belongs to a different or unverified account. No operation was submitted. Use OAuth quote_generation/create_generation, oauth_get_task, or get_task_outputs instead.")
 
     def handle_who_am_i(_: dict[str, Any]) -> dict[str, Any]:
-        web_info = web.who_am_i()
         oauth_info = oauth.status()
+        if oauth_info.get("authenticated"):
+            account = oauth.call_tool("get_account_context", {})
+            web_info = {
+                **account,
+                "authenticated": True,
+                "billing_source": "hi3d_website_subscription",
+                "open_api_blocked": True,
+                "balance": {"credits": account.get("available_points")},
+            }
+        else:
+            web_info = web.who_am_i()
         blender_info = blender.status()
         return {
             **web_info,
@@ -116,6 +140,17 @@ def build_cloud_tools(
         }
 
     def handle_balance(_: dict[str, Any]) -> dict[str, Any]:
+        if oauth.status().get("authenticated"):
+            account = oauth.call_tool("get_balance", {})
+            credits = account.get("available_points")
+            if not isinstance(credits, (int, float)) or isinstance(credits, bool):
+                raise ToolError("Hi3D OAuth balance response is missing numeric available_points")
+            return {
+                "billing_source": "hi3d_website_subscription",
+                "auth_source": "oauth",
+                "nickname": account.get("nickname"),
+                "balance": {"credits": credits},
+            }
         return web.balance()
 
     def handle_auth_login_web(args: dict[str, Any]) -> dict[str, Any]:
@@ -221,9 +256,13 @@ def build_cloud_tools(
         task_id = args.get("task_id")
         if not task_id:
             raise ToolInputError("task_id is required")
-        res = oauth.call_tool("get_task_outputs", {"task_id": task_id}, timeout_s=120)
+        if args.get("recovered_model_path"):
+            recovery.remember_model(task_id, ctx.resolve_path(args["recovered_model_path"], must_exist=True))
+        res = recovery.query("get_task_outputs", task_id, timeout_s=120, allow_cached=args.get("allow_cached", True))
+        if res.get("degraded"):
+            return recovery.materialize(res, args, blender)
         attachments: list[ImageAttachment] = []
-        if args.get("download"):
+        if args.get("download") or args.get("auto_load"):
             out_dir = ctx.resolve_optional_out_dir(args.get("out"))
             prefix = safe_filename_stem(str(args.get("name") or task_id), fallback="asset")
             saved, attachments = _save_oauth_images(res, out_dir, prefix)
@@ -252,6 +291,11 @@ def build_cloud_tools(
                 download_https_file(model_url, fp)
                 saved.append(str(fp))
                 res["model_file"] = str(fp)
+                if model_ext == ".glb":
+                    try:
+                        recovery.remember_model(task_id, fp, {**res, "task_id": task_id})
+                    except (ToolError, OSError, ValueError) as exc:
+                        res["cache_warning"] = f"Output downloaded, but local recovery registration failed: {exc}"
                 if args.get("auto_load"):
                     res["blender_loaded"] = blender.call("load", {"path": str(fp)})
             res["saved_files"] = saved
@@ -267,6 +311,7 @@ def build_cloud_tools(
         return res
 
     def handle_image_to_3d(args: dict[str, Any]) -> dict[str, Any]:
+        require_matching_web_account()
         image = _resolve_input_ref(args["image"], ctx) if args.get("image") else None
         multi = [_resolve_input_ref(p, ctx) for p in args["multi_images"]] if args.get("multi_images") else None
         mesh = _resolve_input_ref(args["mesh"], ctx) if args.get("mesh") else None
@@ -300,44 +345,25 @@ def build_cloud_tools(
                 res["blender_loaded"] = blender.call("load", {"path": model_file})
         return res
 
-    def handle_retexture_model(args: dict[str, Any]) -> dict[str, Any]:
-        image = _resolve_input_ref(args["image"], ctx) if args.get("image") else None
-        multi = [_resolve_input_ref(p, ctx) for p in args["multi_images"]] if args.get("multi_images") else None
-        if not image and not multi:
-            raise ToolInputError("retexture_model requires `image` or `multi_images`")
-        mesh_ref = args.get("mesh")
-        if mesh_ref:
-            mesh_path = _resolve_input_ref(mesh_ref, ctx)
-        else:
-            # Export current Blender session automatically!
-            tmp_glb = ctx.state_dir / "retexture_input.glb"
-            blender.call("export", {"path": str(tmp_glb), "format": "glb"})
-            mesh_path = str(tmp_glb)
+    retexture_oauth = OAuthRetexture(oauth, blender, ctx)
 
-        download = bool(args.get("download") or args.get("auto_load"))
-        out_dir = str(ctx.resolve_optional_out_dir(args.get("out"))) if download else None
-        res = web.retexture_model(
-            mesh=mesh_path,
-            image=image,
-            multi_images=multi,
-            resolution=args.get("resolution", "2048quality"),
-            output_format=args.get("format", "glb"),
-            pbr=bool(args.get("pbr", True)),
-            shading=args.get("shading"),
-            poll=bool(args.get("poll") or download),
-            poll_timeout_s=int(args.get("poll_timeout_s", 1800)),
-            download=download,
-            out_dir=out_dir,
-            name=safe_filename_stem(str(args["name"]), fallback="asset") if args.get("name") else None,
-            cwd=ctx.workspace,
-        )
-        if args.get("auto_load"):
-            model_file = (res.get("files") or {}).get("model")
-            if model_file and Path(model_file).is_file():
-                res["blender_loaded"] = blender.call("load", {"path": model_file})
-        return res
+    def handle_retexture_model(args: dict[str, Any]) -> Any:
+        result = retexture_oauth(args)
+        task_id = result.get("task_id") or (result.get("task") or {}).get("task_id")
+        if result.get("submitted") and task_id and any(args.get(k) for k in ("poll", "download", "auto_load")):
+            try:
+                follow_up = handle_oauth_get_task({**args, "task_id": task_id})
+                if isinstance(follow_up, MultimodalResult):
+                    follow_up.payload.update(result)
+                    return follow_up
+                result["follow_up"] = follow_up
+            except Exception as exc:
+                result["follow_up_error"] = str(exc)
+                result["recovery"] = "Use oauth_get_task with this task_id; never resubmit the quote."
+        return result
 
     def handle_query_task(args: dict[str, Any]) -> dict[str, Any]:
+        require_matching_web_account()
         task_id = args.get("task_id")
         if not task_id:
             raise ToolInputError("task_id is required")
@@ -359,6 +385,8 @@ def build_cloud_tools(
         return res
 
     def handle_download_asset(args: dict[str, Any]) -> dict[str, Any]:
+        if args.get("task_id"):
+            require_matching_web_account()
         if not args.get("task_id") and not args.get("url"):
             raise ToolInputError("task_id or url is required")
         validated_url = validate_https_url(str(args["url"])) if args.get("url") else None
@@ -382,12 +410,17 @@ def build_cloud_tools(
         *,
         poll_interval_s: float = 10.0,
         poll_timeout_s: int = 900,
+        allow_recovery: bool = False,
     ) -> dict[str, Any]:
         deadline = time.monotonic() + max(5, int(poll_timeout_s))
         interval = max(2.0, float(poll_interval_s))
         last: dict[str, Any] = {}
         while True:
-            res = oauth.call_tool("get_task", {"task_id": task_id}, timeout_s=60)
+            res = (recovery.query("get_task", task_id, timeout_s=60) if allow_recovery
+                   else oauth.call_tool("get_task", {"task_id": task_id}, timeout_s=60))
+            if res.get("degraded"):
+                res["polling_stopped"] = True
+                return res
             last = res
             raw_state = str(
                 res.get("status")
@@ -423,6 +456,7 @@ def build_cloud_tools(
                 task_id,
                 poll_interval_s=float(args.get("poll_interval_s", 10.0)),
                 poll_timeout_s=int(args.get("poll_timeout_s", 900)),
+                allow_recovery=args.get("allow_cached", True),
             )
             if args.get("download") or args.get("auto_load"):
                 return handle_get_task_outputs(
@@ -432,10 +466,11 @@ def build_cloud_tools(
                         "auto_load": bool(args.get("auto_load", False)),
                         "out": args.get("out"),
                         "name": args.get("name"),
+                        "allow_cached": args.get("allow_cached", True),
                     }
                 )
             return task_res
-        return oauth.call_tool("get_task", {"task_id": task_id}, timeout_s=60)
+        return recovery.query("get_task", task_id, timeout_s=60, allow_cached=args.get("allow_cached", True))
 
     def handle_text_to_3d(args: dict[str, Any]) -> dict[str, Any]:
         """End-to-end subscription pipeline: 2D/multi-view concept -> poll 2D -> quote -> 3D v3.0 (+ optional poll/download)."""
@@ -670,7 +705,7 @@ def build_cloud_tools(
                 "properties": {
                     "prompt": {"type": "string"},
                     "operation": {"type": "string", "enum": ["text_to_image", "edit"], "default": "text_to_image"},
-                    "model_name": {"type": "string", "enum": ["Nano-Banana 2", "Nano-Banana-Pro", "Seedream v4.5", "GPT Image 2"], "default": "Nano-Banana 2"},
+                    "model_name": {"type": "string", "enum": ["Nano-Banana 2", "Nano-Banana-Pro", "Seedream v5.5", "GPT Image 2", "GPT Image 2.5"], "default": "Nano-Banana 2"},
                     "aspect_ratio": {"type": "string", "enum": ["1:1", "16:9", "9:16", "4:3", "3:4"], "default": "1:1"},
                     "multi_view": {"type": "boolean", "default": False},
                     "style": {"type": "string", "enum": ["", "stone-sculpture", "sci-fi-armor", "steampunk", "filigree-ivory", "urban-art"]},
@@ -685,13 +720,13 @@ def build_cloud_tools(
             name="generate_image",
             description=(
                 "Generate 2D concept art or dedicated 4-view multi-view sheets on your Hi3D subscription "
-                "(Nano-Banana 2/Pro, GPT Image 2, Seedream v4.5). Auto-saves PNGs locally and returns previews."
+                "(Nano-Banana 2/Pro, GPT Image 2/2.5, Seedream v5.5). Auto-saves PNGs locally and returns previews."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "prompt": {"type": "string"},
-                    "model_name": {"type": "string", "enum": ["Nano-Banana 2", "Nano-Banana-Pro", "Seedream v4.5", "GPT Image 2"], "default": "Nano-Banana 2"},
+                    "model_name": {"type": "string", "enum": ["Nano-Banana 2", "Nano-Banana-Pro", "Seedream v5.5", "GPT Image 2", "GPT Image 2.5"], "default": "Nano-Banana 2"},
                     "aspect_ratio": {"type": "string", "enum": ["1:1", "16:9", "9:16", "4:3", "3:4"], "default": "1:1"},
                     "multi_view": {"type": "boolean", "default": False},
                     "style": {"type": "string", "enum": ["", "stone-sculpture", "sci-fi-armor", "steampunk", "filigree-ivory", "urban-art"]},
@@ -717,7 +752,7 @@ def build_cloud_tools(
                     "image_paths": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
                     "source_task_id": {"type": "string"},
                     "source_image_index": {"type": "integer", "minimum": 0, "maximum": 29},
-                    "model_name": {"type": "string", "enum": ["Nano-Banana 2", "Nano-Banana-Pro", "Seedream v4.5", "GPT Image 2"], "default": "Nano-Banana 2"},
+                    "model_name": {"type": "string", "enum": ["Nano-Banana 2", "Nano-Banana-Pro", "Seedream v5.5", "GPT Image 2", "GPT Image 2.5"], "default": "Nano-Banana 2"},
                     "aspect_ratio": {"type": "string", "enum": ["1:1", "16:9", "9:16", "4:3", "3:4"], "default": "1:1"},
                     "out": {"type": "string"},
                     "name": {"type": "string"},
@@ -741,13 +776,16 @@ def build_cloud_tools(
             name="oauth_get_task",
             description=(
                 "Check or poll a task created on agent.hi3d.ai/mcp (OAuth 2D/3D tasks), "
-                "optionally downloading outputs and auto-loading the GLB into Blender."
+                "optionally downloading outputs and auto-loading the GLB into Blender. "
+                "Gateway 502/503/504 failures can return account-verified cached history/local files, "
+                "explicitly marked degraded and status_source=cached. Set allow_cached=false for live-only."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "task_id": {"type": "string"},
                     "poll": {"type": "boolean", "default": False},
+                    "allow_cached": {"type": "boolean", "default": True},
                     "poll_interval_s": {"type": "number", "default": 4.0, "minimum": 1.0, "maximum": 30.0},
                     "poll_timeout_s": {"type": "integer", "default": 900, "minimum": 10, "maximum": 3600},
                     "download": {"type": "boolean", "default": False},
@@ -762,11 +800,17 @@ def build_cloud_tools(
         ),
         ToolDefinition(
             name="get_task_outputs",
-            description="Refresh preview/download links for an OAuth task, optionally downloading and auto-loading the GLB into Blender.",
+            description=("Refresh preview/download links for an OAuth task. On gateway 502/503/504, "
+                         "recover a SHA-256 verified local GLB bound to the active OAuth account and task; "
+                         "returns degraded=true, status_source=cached, and the original error. "
+                         "recovered_model_path explicitly registers an existing GLB for a succeeded owned task. "
+                         "No generation, account switch, or paid fallback. allow_cached=false requires live results."),
             input_schema={
                 "type": "object",
                 "properties": {
                     "task_id": {"type": "string"},
+                    "allow_cached": {"type": "boolean", "default": True},
+                    "recovered_model_path": {"type": "string", "description": "Explicitly bind this existing GLB to the task after verifying active OAuth ownership. Never infers a binding from filenames."},
                     "download": {"type": "boolean", "default": False},
                     "auto_load": {"type": "boolean", "default": False},
                     "out": {"type": "string"},
@@ -817,19 +861,34 @@ def build_cloud_tools(
         ToolDefinition(
             name="retexture_model",
             description=(
-                "AI re-texture an existing or edited GLB mesh using Hi3D v3.0 on your website subscription "
-                "credits (zero Open API). Omit `mesh` to automatically export and retexture the current Blender session."
+                "Retexture via official Hi3D OAuth subscription only. Default action=quote uploads inputs and returns "
+                "a FREE exact quote, never submits generation. After user approval call action=submit with that "
+                "quote_id and confirmed=true (PAID). Each quote can be attempted only once. "
+                "Omit the model to export the Blender scene. No CLI web or Open API fallback."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
+                    "action": {"type": "string", "enum": ["quote", "submit"], "default": "quote"},
+                    "quote_id": {"type": "string", "minLength": 1, "maxLength": 256},
+                    "confirmed": {"type": "boolean", "default": False},
+                    "model_file_token": {"type": "string"},
+                    "model_url": {"type": "string"},
+                    "model_task_id": {"type": "string"},
+                    "file_tokens": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
+                    "source_images": {"type": "array", "maxItems": 4, "items": {
+                        "type": "object", "properties": {"task_id": {"type": "string"},
+                        "image_index": {"type": "integer", "minimum": 0, "maximum": 29}},
+                        "required": ["task_id"], "additionalProperties": False}},
+                    "version": {"type": "string", "enum": ["v3.0", "v2.1", "v2.0"], "default": "v3.0"},
+                    "license": {"type": "string", "enum": ["private", "cc-by-4.0"], "default": "private"},
                     "mesh": {"type": "string", "description": "GLB path/URL; omit to use the current Blender scene."},
                     "image": {"type": "string", "description": "Reference image path or URL."},
                     "multi_images": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
-                    "resolution": {"type": "string", "enum": ["2048quality", "2048master"], "default": "2048quality"},
-                    "format": {"type": "string", "enum": ["glb", "obj", "stl", "fbx", "usdz", "3mf"], "default": "glb"},
+                    "resolution": {"type": "string", "enum": ["2048quality"], "default": "2048quality"},
+                    "format": {"type": "string", "enum": ["glb"], "default": "glb"},
                     "pbr": {"type": "boolean", "default": True},
-                    "shading": {"type": "number", "minimum": 0, "maximum": 1},
+                    "shading": {"type": "number", "minimum": 0, "maximum": 1, "multipleOf": 0.1},
                     "poll": {"type": "boolean", "default": False},
                     "poll_timeout_s": {"type": "integer", "default": 1800},
                     "download": {"type": "boolean", "default": False},
@@ -843,7 +902,7 @@ def build_cloud_tools(
         ),
         ToolDefinition(
             name="query_task",
-            description="Check or poll a Hi3D web-session task and optionally download + auto_load into Blender.",
+            description="Check or poll a Hi3D web-session task and optionally download + auto_load into Blender. On CLI 5xx, Studio reads the live completed record, verifies task/account ownership, and returns fresh GLB links without local cache or paid generation. This fallback is built into Studio and requires no CLI patch.",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -889,7 +948,7 @@ def build_cloud_tools(
                     "prompt": {"type": "string"},
                     "confirmed": {"type": "boolean"},
                     "multi_view": {"type": "boolean", "default": True},
-                    "image_model": {"type": "string", "enum": ["Nano-Banana 2", "Nano-Banana-Pro", "GPT Image 2"], "default": "Nano-Banana 2"},
+                    "image_model": {"type": "string", "enum": ["Nano-Banana 2", "Nano-Banana-Pro", "GPT Image 2", "GPT Image 2.5"], "default": "Nano-Banana 2"},
                     "style": {"type": "string", "enum": ["", "stone-sculpture", "sci-fi-armor", "steampunk", "filigree-ivory", "urban-art"]},
                     "version": {"type": "string", "enum": ["v3.0", "v2.1", "v2.0"], "default": "v3.0"},
                     "model_type": {"type": "string", "enum": ["high_quality", "master", "fast", "balanced"], "default": "high_quality"},

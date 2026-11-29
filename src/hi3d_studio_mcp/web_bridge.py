@@ -12,12 +12,34 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
 from typing import Any
 
 from hi3d_studio_mcp.protocol import ToolError
+from hi3d_studio_mcp.web_records import RecordIdentityError, read_completed_record
+from hi3d_studio_mcp.security import download_https_file
+
+
+class CLICommandError(ToolError):
+    """Preserve structured CLI codes so only server failures use fallback."""
+
+    def __init__(self, code: Any, message: str, status: Any = None):
+        super().__init__(f"[{code}] {message}")
+        self.code = code
+        self.status = status
+
+    @property
+    def is_server_error(self) -> bool:
+        for value in (self.code, self.status):
+            try:
+                if 500 <= int(value) <= 599:
+                    return True
+            except (TypeError, ValueError):
+                pass
+        return False
 
 DEFAULT_NODE_CANDIDATES = (
     str(Path.home() / ".local/share/fnm/aliases/default/bin/node"),
@@ -141,7 +163,7 @@ class Hi3DWebBridge:
             err = data.get("error") or {}
             code = err.get("code", "CLI_ERROR")
             msg = err.get("message") or stderr or "Unknown hi3d-cli error"
-            raise ToolError(f"[{code}] {msg}")
+            raise CLICommandError(code, msg, err.get("status", data.get("status")))
         return data.get("body", data)
 
     def list_profiles(self) -> dict[str, Any]:
@@ -399,7 +421,7 @@ class Hi3DWebBridge:
         name: str | None = None,
         cwd: Path | None = None,
     ) -> dict[str, Any]:
-        self.ensure_web_profile()
+        profile = self.ensure_web_profile()
         args = ["query_task", task_id]
         if poll or download:
             args.append("--poll")
@@ -411,7 +433,33 @@ class Hi3DWebBridge:
         if name:
             args.extend(["--name", name])
         timeout = (int(poll_timeout_s) + 60) if (poll or download) else 60
-        res = self._run_json(args, timeout_s=timeout, cwd=cwd)
+        try:
+            res = self._run_json(args, timeout_s=timeout, cwd=cwd)
+        except CLICommandError as primary:
+            if not primary.is_server_error:
+                raise
+            try:
+                res = read_completed_record(
+                    task_id, profile_name=profile["name"], expected_user_id=profile.get("userId", "")
+                )
+            except RecordIdentityError:
+                raise
+            except ToolError:
+                raise primary from None
+            res["primary_error_code"] = primary.code
+            if download:
+                stem = re.sub(r"[^\w.-]+", "_", name or task_id)[:60].strip(".") or "asset"
+                directory = Path(out_dir) if out_dir else (cwd or Path.cwd()) / "hi3d-out"
+                files = {}
+                for key, url, filename in (
+                    ("model", res["url"], f"{stem}.glb"),
+                    ("cover", res.get("cover_url"), f"{stem}_cover.webp"),
+                ):
+                    if url:
+                        destination = directory / filename
+                        download_https_file(url, destination)
+                        files[key] = str(destination)
+                res["files"] = files
         res["billing_source"] = "hi3d_website_subscription"
         return res
 
@@ -434,4 +482,9 @@ class Hi3DWebBridge:
             args.extend(["--out", out_dir])
         if name:
             args.extend(["--name", name])
-        return self._run_json(args, timeout_s=180, cwd=cwd)
+        try:
+            return self._run_json(args, timeout_s=180, cwd=cwd)
+        except CLICommandError as exc:
+            if task_id and not url and exc.is_server_error:
+                return self.query_task(task_id, download=True, out_dir=out_dir, name=name, cwd=cwd)
+            raise

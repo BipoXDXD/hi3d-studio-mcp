@@ -24,6 +24,52 @@ A local, subscription-only **Model Context Protocol (MCP)** stdio server for **H
 
 ## Quick Installation
 
+### Validation and live task recovery
+
+[Operational validation and limitations (2026-11-29)](docs/validation-2026-11-29.md)
+records real operations for all 60 tools: 57 native Codex MCP tools and three
+authentication tools over real stdio MCP in an isolated process. It distinguishes tested
+modes from untested combinations and records 89 passing offline tests.
+
+For historical CLI 5xx errors, `query_task` and task-based `download_asset`
+use Studio's own live completed-record reader after account and task checks.
+This path refreshes remote results without a local model cache and survives
+CLI updates because it does not patch the CLI. It is separate from the
+explicitly cached OAuth recovery described below. See
+[reader details](scripts/README-query-record-fallback.md).
+
+`send_to_slicer` requires an already installed slicer. Do not install an
+application or optional dependency on the user's machine without approval.
+
+### Recovering task reads when the OAuth gateway returns 502
+
+`oauth_get_task` and `get_task_outputs` first query the official OAuth service.
+On a structured gateway rejection reporting HTTP 502, 503, or 504, the Studio can
+return explicitly cached results, after a fresh OAuth account check. This does
+not retry or submit a generation and never switches to legacy CLI credentials.
+
+- `oauth_get_task` can recover task metadata from the current account's recent
+  history. A degraded poll stops immediately instead of treating cached progress
+  as a live update. Internal generation pipelines still require live state.
+- `get_task_outputs` requires a locally registered, self-contained GLB whose
+  SHA-256 still matches. Successful GLB downloads are registered automatically.
+- To bind an existing recovered GLB explicitly, call `get_task_outputs` with
+  `task_id` and `recovered_model_path`. Registration requires that the task is
+  succeeded and present in the active account's recent OAuth history. A filename
+  alone never establishes ownership or binds a file to a task.
+- Results include `degraded: true`, `status_source: "cached"`,
+  `live_refresh_succeeded: false`, `status_refresh_error`, `model_file`, and local
+  `assets` with SHA-256. They do not contain refreshed download URLs.
+- `download: true` with `out` copies the verified local file; conflicting files
+  are not overwritten. `auto_load: true` loads it through local Blender.
+- `allow_cached: false` requests live results only. Authentication, permission,
+  and NOT_FOUND errors never fall back. Missing or modified files remain errors.
+
+Metadata is stored under `.hi3d/task-output-cache/`, scoped by account and task.
+It contains local paths and hashes, not OAuth tokens or signed download URLs.
+No general outage recovery is promised for a new task without known history or
+local outputs. Reload the MCP connection after installing code changes.
+
 ### Option 1: Run directly with `uvx` (recommended, zero manual venv setup)
 
 ```bash
@@ -157,8 +203,8 @@ The server starts and serves all schemas with only Python 3.11+ and `Pillow`. In
 | `oauth_get_task` | Inspect or poll an OAuth 2D/3D task, optionally downloading and auto-loading into Blender. |
 | `get_task_outputs` | Refresh output links for an OAuth task, optionally downloading and loading into Blender. |
 | `image_to_3d` | Generate 3D models from 1–4 images on subscription (`hi3dv3.0`, `hitem3dv2.1`, etc.) with `auto_load`. |
-| `retexture_model` | Guarded AI retexture entrypoint (blocks known upstream `@hi3d/hi3d-cli` v2.1.2 billing bug). |
-| `query_task` | Check or poll a web-session task and optionally download + load into Blender. |
+| `retexture_model` | OAuth subscription retexturing: free `action=quote`, then paid `action=submit` with the approved quote and `confirmed=true`; no CLI fallback. |
+| `query_task` | Check/poll a task; on CLI 5xx, use Studio's live completed-record reader with task/account checks. No CLI patch, local cache, or paid generation. Optional download + Blender load. |
 | `download_asset` | Download a finished task or validated public HTTPS URL with optional `auto_load`. |
 | `text_to_3d` | One-step pipeline: 2D/4-view concept -> poll -> quote -> 3D v3.0 (`confirmed=true` required). |
 

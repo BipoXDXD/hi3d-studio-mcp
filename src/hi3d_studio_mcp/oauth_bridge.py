@@ -46,6 +46,15 @@ DEFAULT_FALLBACK_TOKEN_PATH = Path.home() / ".config" / "hi3d-studio-mcp" / "oau
 DEFAULT_SCOPES = "account:read generation:create task:read"
 
 
+class OAuthToolError(ToolError):
+    """Remote tool failure with structured details for narrowly scoped recovery."""
+
+    def __init__(self, name: str, details: dict[str, Any], text: str) -> None:
+        super().__init__(f"Hi3D OAuth tool '{name}' failed: {text}")
+        self.tool_name = name
+        self.details = details
+
+
 class KeychainTokenStore:
     """Stores OAuth client & token JSON securely in macOS Keychain or a 0600 file fallback."""
 
@@ -553,6 +562,8 @@ class Hi3DOAuthBridge:
         _retry_session: bool = True,
     ) -> dict[str, Any]:
         token = self._get_access_token()
+        # A paid submission must never be replayed after an ambiguous response.
+        paid_submission = method == "tools/call" and str((params or {}).get("name", "")).startswith("create_")
         headers = {
             "Authorization": f"Bearer {token}",
             "Accept": "application/json, text/event-stream",
@@ -577,7 +588,7 @@ class Hi3DOAuthBridge:
         )
         # Respect rate limits (HTTP 429 / 503) with exponential backoff + Retry-After header
         backoff_s = 5.0
-        for _ in range(4):
+        for _ in range(0 if paid_submission else 4):
             if status not in (429, 503):
                 break
             ra = resp_headers.get("retry-after")
@@ -596,7 +607,7 @@ class Hi3DOAuthBridge:
                 body_json=payload,
                 timeout_s=timeout_s,
             )
-        if status == 401:
+        if status == 401 and not paid_submission:
             # Retry once after token refresh
             stored = self._store.load()
             if stored and stored.get("refresh_token"):
@@ -609,7 +620,7 @@ class Hi3DOAuthBridge:
                     body_json=payload,
                     timeout_s=timeout_s,
                 )
-        if status in (400, 404) and self._session_id is not None and _retry_session and method != "initialize":
+        if status in (400, 404) and self._session_id is not None and _retry_session and method != "initialize" and not paid_submission:
             # Remote MCP session expired — reinitialize cleanly and retry once
             self._session_id = None
             self._ensure_session()
@@ -652,7 +663,18 @@ class Hi3DOAuthBridge:
             )
         if res.get("isError"):
             texts = [c.get("text", "") for c in res.get("content", []) if c.get("type") == "text"]
-            raise ToolError(f"Hi3D OAuth tool '{name}' failed: {' '.join(texts).strip()}")
+            details = res.get("structuredContent")
+            if not isinstance(details, dict) or not details:
+                details = {}
+                for text in texts:
+                    try:
+                        decoded = json.loads(text)
+                        if isinstance(decoded, dict):
+                            details = decoded
+                            break
+                    except (ValueError, TypeError):
+                        continue
+            raise OAuthToolError(name, details, ' '.join(texts).strip())
         parsed: dict[str, Any] = {"raw_content": res.get("content", [])}
         structured = res.get("structuredContent")
         texts = [c.get("text", "") for c in res.get("content", []) if c.get("type") == "text"]
