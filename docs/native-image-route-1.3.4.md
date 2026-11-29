@@ -118,8 +118,18 @@ the generation was not repeated. A free EDIT probe also used the invalid label
 `To Grayscale` value subsequently quoted successfully. These are harness input
 and bookkeeping incidents, not hidden successful test claims.
 
-Coverage limits: the five real preset submissions exercised one model and one
-aspect ratio, not every combination. Paid native EDIT, native multi-view and the
+A separately authorized final four-point test also completed through installed
+MCP `edit_image`: the existing urban-art task was referenced with `To Grayscale`,
+then queried live and downloaded. The PNG was verified and opened. The result
+is a gray robot with similar composition, but it changes decorative details
+and retains a slight cool tint in lighting (maximum RGB channel difference
+28/255). A strict equal-RGB check therefore failed: this is a generative edit
+preset, not a deterministic grayscale filter. Transport/submission/query/download
+succeeded; exact pixel or design preservation is not claimed. Total spending
+including this final EDIT was 28 points, with no further paid submissions.
+
+Coverage limits: the five real preset submissions and the EDIT exercised one
+model and a narrow input set, not every combination. Native multi-view and the
 full native-image-to-3D pipeline have offline coverage and/or free quotes, not
 new paid end-to-end proof in this round. The remote OAuth 1003 remains a provider
 issue. Already-open MCP connections can retain old modules/schema; reconnect
