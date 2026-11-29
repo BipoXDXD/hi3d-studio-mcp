@@ -1,0 +1,12 @@
+.hi3d/
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+dist/
+build/
+.DS_Store
+.pytest_cache/
+.claude/
+.env
+.env.*

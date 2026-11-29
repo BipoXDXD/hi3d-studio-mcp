@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hi3d-studio-mcp"
+version = "1.2.0"
+description = "Subscription-only Hi3D Studio MCP server: hi3d.ai web session + OAuth 2.1 agent.hi3d.ai bridge + Blender 4.2+/5.x headless 3D/print/maker suite (zero paid Open API)."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [
+  { name = "Luca (BipoXDXD)" },
+]
+keywords = [
+  "mcp",
+  "model-context-protocol",
+  "hi3d",
+  "3d-generation",
+  "3d-printing",
+  "blender",
+  "3mf",
+  "claude-code",
+  "codex",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Multimedia :: Graphics :: 3D Modeling",
+]
+dependencies = ["Pillow>=10.0,<13"]
+
+[project.urls]
+Homepage = "https://github.com/BipoXDXD/hi3d-studio-mcp"
+Repository = "https://github.com/BipoXDXD/hi3d-studio-mcp"
+Issues = "https://github.com/BipoXDXD/hi3d-studio-mcp/issues"
+
+[project.scripts]
+hi3d-studio-mcp = "hi3d_studio_mcp.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
