@@ -27,6 +27,10 @@ A local, subscription-only **Model Context Protocol (MCP)** stdio server for **H
 
 ## Validation and recovery
 
+[Tool-by-tool validation of all 60 tools (1.3.4)](docs/validation-60-tools-1.3.4.md):
+40 real local tools, 12 real free cloud checks, and 8 paid/auth tools checked
+offline. Scope limits and a reproducible installed-MCP test harness are included.
+
 ### Native image presets (1.3.4)
 
 For the five native text-to-image style presets, use `image_transport="web_native"`
