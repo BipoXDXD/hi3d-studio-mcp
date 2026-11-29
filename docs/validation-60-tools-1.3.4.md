@@ -1,5 +1,9 @@
 # Checagem individual das 60 ferramentas — Hi3D Studio 1.3.4
 
+Registro histórico desta checagem. A [consolidação real da 1.3.5](validation-real-1.3.5.md)
+acrescenta autenticação e fluxos pagos reais, sem contar os mocks abaixo como
+validação remota e sem reclassificar retroativamente esta execução.
+
 Data: 29/11/2026. **60 nomes com evidência individual: 40 operações locais reais,
 12 ferramentas cloud com consultas gratuitas reais e 8 ferramentas pagas/auth
 com simulação offline.** Isso não equivale a 60 operações remotas completas nem

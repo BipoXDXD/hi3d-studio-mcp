@@ -99,11 +99,21 @@ class Hi3DWebBridge:
 
     def _build_command(self, args: list[str]) -> list[str]:
         cli_mjs = self._cli_mjs or _find_cli_mjs()
+        paid = bool(args and args[0] == "image_to_3d")
+        guard = Path(__file__).with_name("paid_cli_guard.mjs")
+        if paid and not guard.is_file():
+            raise ToolError("Studio paid-call guard is missing; refusing to start a paid CLI command")
         if cli_mjs:
             node = self._node_bin or _find_node()
-            return [node, cli_mjs, *args]
+            preload = ["--import", guard.as_uri()] if paid else []
+            return [node, *preload, cli_mjs, *args]
         global_cli = shutil.which("hi3d-cli")
         if global_cli:
+            if paid:
+                script = Path(global_cli).resolve()
+                if script.suffix not in (".mjs", ".js", ".cjs"):
+                    raise ToolError("Cannot safely preload this CLI launcher; set HI3D_CLI_MJS to its JavaScript entrypoint")
+                return [self._node_bin or _find_node(), "--import", guard.as_uri(), str(script), *args]
             return [global_cli, *args]
         raise ToolError(
             "@hi3d/hi3d-cli not found. Install it or set HI3D_CLI_MJS to hi3d-cli.mjs."
@@ -126,13 +136,19 @@ class Hi3DWebBridge:
         cwd: Path | None = None,
     ) -> dict[str, Any]:
         cmd = self._build_command(args)
+        env = self._clean_env()
+        if args and args[0] == "image_to_3d":
+            # No earlier user preloads may capture fetch before our paid-call guard.
+            env.pop("NODE_OPTIONS", None)
+            # The guard targets the official submission path, not custom replacements.
+            env.pop("HI3D_WEB_CONSTANTS_JSON", None)
         try:
             proc = subprocess.run(
                 cmd,
                 capture_output=True,
                 text=True,
                 timeout=timeout_s,
-                env=self._clean_env(),
+                env=env,
                 cwd=str(cwd) if cwd else None,
             )
         except subprocess.TimeoutExpired as exc:

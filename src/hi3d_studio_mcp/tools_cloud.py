@@ -9,6 +9,7 @@ Combines:
 from __future__ import annotations
 
 import base64
+import math
 from pathlib import Path
 import tempfile
 import time
@@ -552,6 +553,12 @@ def build_cloud_tools(
                 "text_to_3d spends subscription credits for BOTH 2D concept + 3D generation. "
                 "Pass confirmed=true after user approval."
             )
+        generation_cap = args.get("generation_max_points")
+        if generation_cap is not None and (
+            type(generation_cap) not in (int, float)
+            or generation_cap <= 0 or not math.isfinite(generation_cap)
+        ):
+            raise ToolInputError("generation_max_points must be a finite positive number")
         img_task_id = None
         gen_task_id = None
         quote_id = None
@@ -626,6 +633,15 @@ def build_cloud_tools(
             quote_id = quote_res.get("quote_id")
             if not quote_id:
                 raise ToolError(f"quote_generation did not return quote_id: {quote_res}")
+
+            if generation_cap is not None:
+                cost = quote_res.get("estimated_points")
+                if type(cost) not in (int, float) or cost < 0 or not math.isfinite(cost):
+                    raise ToolError("3D quote has no valid estimated_points; refusing capped submission")
+                if cost > generation_cap:
+                    raise ToolError(f"3D quote cost {cost} exceeds generation_max_points={generation_cap}; no 3D submission sent")
+                if quote_res.get("can_submit") is not True:
+                    raise ToolError("3D quote must explicitly allow submission (can_submit=true); no 3D submission sent")
 
             stage = "submit_3d"
             gen_res = oauth.call_tool(
@@ -1086,6 +1102,7 @@ def build_cloud_tools(
                         "description": "Choose before submission. web_native uses native numeric styles on the identity-matched website subscription; never retries through another route.",
                     },
                     "image_max_points": {"type": "number", "exclusiveMinimum": 0, "description": "Optional cap for the native web 2D phase, separate from the 3D charge."},
+                    "generation_max_points": {"type": "number", "exclusiveMinimum": 0, "description": "Maximum quoted subscription points for the 3D phase. Rejects missing/invalid or excessive estimated_points before create_generation; the already-generated 2D concept remains charged and recoverable."},
                     "prompt": {"type": "string"},
                     "confirmed": {"type": "boolean"},
                     "multi_view": {"type": "boolean", "default": True},

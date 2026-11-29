@@ -27,9 +27,15 @@ A local, subscription-only **Model Context Protocol (MCP)** stdio server for **H
 
 ## Validation and recovery
 
-[Tool-by-tool validation of all 60 tools (1.3.4)](docs/validation-60-tools-1.3.4.md):
-40 real local tools, 12 real free cloud checks, and 8 paid/auth tools checked
-offline. Scope limits and a reproducible installed-MCP test harness are included.
+[Real-call validation of all 60 tool names (1.3.5)](docs/validation-real-1.3.5.md):
+40 local tools, 11 free cloud tools, 6 paid generation/edit tools and 3 auth tools
+have real-call evidence, with no mocks counted. Each row states its tested scope;
+slicer detection, checkpoint listing and existing neural setup status are limited
+checks, not proof of every option. The consolidation identifies which evidence
+comes from 1.3.4 and which calls exercised the installed 1.3.5.
+
+See [paid-call safeguards and separate image/3D caps](docs/paid-call-safeguards-1.3.5.md)
+and the [earlier check with offline tests explicitly identified](docs/validation-60-tools-1.3.4.md).
 
 ### Native image presets (1.3.4)
 

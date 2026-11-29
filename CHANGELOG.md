@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.3.5 — 2026-11-29
+
+- Consolidate real-call evidence for all 60 tool names, including isolated real
+  authentication and completed 3D generation/retexturing with downloaded GLBs
+  inspected in Blender. Mocks are excluded from this matrix; status/list-only
+  checks and earlier 1.3.4 evidence remain explicit. See the
+  [real validation report](docs/validation-real-1.3.5.md).
+- Package a Node preload for paid `image_to_3d` CLI calls. It prevents a second
+  model submission in the process and intercepts rejected/ambiguous responses
+  before the CLI's authentication retry; the global CLI bundle is not modified.
+- Add `text_to_3d.generation_max_points`: when supplied, require a finite,
+  nonnegative `estimated_points` within the cap and explicit `can_submit=true`
+  before submitting the quoted 3D job. Invalid caps fail before the 2D phase.
+  The already-generated concept remains charged if the 3D quote is rejected.
+- Validate the actual installed CLI with loopback HTTP fixtures for success and
+  gateway 401, alongside offline cap regressions. These tests do not prove remote
+  generation or pricing. See [paid-call safeguards](docs/paid-call-safeguards-1.3.5.md).
+
 ## 1.3.4 — 2026-11-29
 
 ### Fixed
