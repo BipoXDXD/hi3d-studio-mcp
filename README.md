@@ -285,8 +285,9 @@ balance checks, but not these guarded task operations.
 See the [individual 60-handler matrix](docs/coverage-1.3.0.md) for real operations,
 mocks and remaining limits.
 
-Current maintenance validation: **125 offline unit tests + 27 real-Blender tests**
-passed locally for 1.3.0. See [the maintenance record](docs/maintenance-1.3.0.md).
+Current offline validation: **134 unit tests passed** after the
+[OAuth image-style safeguard](docs/oauth-image-styles.md). The earlier
+**27 real-Blender tests** are recorded in [the maintenance record](docs/maintenance-1.3.0.md).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for safe reproduction and test commands.
 CI builds and installs a wheel, checks documentation and runs offline tests plus

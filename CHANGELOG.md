@@ -1,9 +1,19 @@
 # Changelog
 
-## 1.3.0 — 2026-11-29
+## 1.3.1 — 2026-11-29
 
 ### Fixed
 
+- Native OAuth image-style submissions are guarded before uploads following
+  observed upstream error `1003`. Explicit `style_mode="prompt"` offers approximate
+  styling consistently across image quote, generation, editing and text-to-3D.
+  No automatic fallback or paid retry is introduced. This does not claim that
+  native provider presets are repaired; see [the evidence](docs/oauth-image-styles.md).
+- Added nine offline regression tests; the full offline suite now passes 134 tests.
+
+## 1.3.0 — 2026-11-29
+
+### Fixed
 - Managed workspace paths now validate environment overrides and symbolic links
   before filesystem access. Confined mode remains path validation, not a sandbox.
 - MCP contains tool-result serialization failures, rejects malformed request IDs
