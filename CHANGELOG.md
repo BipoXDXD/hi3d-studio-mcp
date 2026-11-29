@@ -1,6 +1,21 @@
 # Changelog
 
+## 1.3.2 — 2026-11-29
+
+### Fixed
+
+- Restore native OAuth style selectors by removing the blanket block and prompt
+  substitution introduced in 1.3.1. Provider quote approval is preserved.
+- Expose the provider-supported native style selector on `edit_image`.
+- Replace workaround-policy tests with nine offline native transport regressions;
+  all 134 offline tests pass. Paid retries remain disabled.
+- This restores the client feature; upstream error 1003 remains unresolved.
+  Document the available evidence and the exact missing provider diagnostics in
+  [the investigation](docs/oauth-image-styles.md).
+
 ## 1.3.1 — 2026-11-29
+
+The style policy below was withdrawn in 1.3.2; it did not fix native presets.
 
 ### Fixed
 

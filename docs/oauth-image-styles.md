@@ -1,108 +1,84 @@
-# OAuth image styles: investigation and explicit workaround
+# Native OAuth image styles: unresolved upstream error 1003
 
-## Status
+## Current behavior in 1.3.2
 
-Studio 1.3.1 now prevents native-style submissions that could encounter the
-observed OAuth error `1003`. It offers an **explicit prompt-style alternative**.
-This is a client safeguard and workaround, **not a demonstrated repair of the
-provider's native presets**. No paid submission was made during this investigation.
+Native style selectors are restored. Studio forwards the selected slug and the
+original prompt through OAuth without replacing the style with prose, blocking
+all native presets, or overriding the provider's quote approval. `edit_image`
+also exposes the native style selector advertised by the provider's edit schema.
 
-## Evidence collected on 2026-11-29
+The blocking policy and `style_mode="prompt"` introduced in 1.3.1 were not a fix
+for the requested native feature and have been removed. This release corrects
+that local regression. **It does not claim to fix upstream error 1003.**
+Existing no-paid-retry, account isolation and billing protections remain intact.
 
-| Check | Observed result | What it establishes |
+## Evidence and what it means
+
+| Check on 2026-11-29 | Result | Limit |
 | --- | --- | --- |
-| Earlier real submissions | `stone-sculpture` with GPT Image 2 and `urban-art` with Nano-Banana 2 returned gateway rejection, upstream code `1003` | Two historical failures, not exhaustive failure of all combinations |
-| Current OAuth `tools/list` | Quote and creation schemas both require the same five string slugs | Studio's existing slug serialization matches the advertised OAuth contract |
-| Current free quotes | All five slugs accepted and preserved; Nano-Banana 2 quoted 4 points | Quote acceptance only; no generation validation |
-| Numeric alternatives | Both `1` and `"1"` rejected by the OAuth schema | Sending website IDs directly through OAuth is not a valid fix |
-| Additional free quotes | GPT Image 2 plus stone style accepted at 10 points; Nano-Banana 2 plus urban style and multiview accepted at 8 | Those quote combinations work; submission remains untested |
-| Public website config and JavaScript | Website styles use numeric keys 1–5; the image form forwards its selected key to its image-task endpoint | Website and OAuth expose different style representations |
+| Original error records | Two native-style calls returned `GATEWAY_REJECTED`, upstream HTTP 200/code 1003, `retryable=false`, schema version 2 | Records contain gateway errors and trace references, not the full downstream request/response |
+| Historical successful calls without a selector | Same GPT Image 2/aspect ratio and Nano-Banana 2/aspect ratio combinations also succeeded | The prompts differ; these are not controlled comparisons that isolate style as the cause |
+| OAuth initialization | `hi3d-mcp` 0.2.0, protocol 2025-03-26; tools capability only | No additional resource/prompt documentation advertised |
+| Resource, resource-template and prompt listing | Each returns JSON-RPC -32601, method not found | No diagnostic contract available through those mechanisms |
+| Current OAuth quote and creation schemas | Both accept the same five string slugs | The Studio's slug representation matches the advertised contract |
+| Free native quotes | All five slugs accepted and preserved; integer `1` and string `"1"` rejected | Quotes calculate price; they do not exercise downstream generation |
+| Public website code | Numeric style keys 1–5 are forwarded to its image-task endpoint | A different representation does not prove a faulty gateway conversion |
+| Studio transport inspection and offline capture | Original prompt and slug survive JSON serialization; request is JSON-RPC `tools/call` with JSON content type and negotiated protocol headers | No downstream generator implementation is visible |
+| Official public documentation/source search | Documented subscription endpoint is `https://agent.hi3d.ai/mcp`; no public implementation of this gateway was located | The separately billed API is not an authorized substitute |
 
-Sources: [official image configuration](https://www.hi3d.ai/aigc/api/image-task/client-config),
-[official website application](https://www.hi3d.ai/workspace), and authenticated
-read-only OAuth discovery/quotes. Public JavaScript was inspected; the website's
-generation endpoint was **not called**. Account data and raw request identifiers
-are intentionally excluded from this public record.
+The known slugs are `stone-sculpture`, `sci-fi-armor`, `steampunk`,
+`filigree-ivory` and `urban-art`. The original failures involved the first and
+last, respectively with GPT Image 2 and Nano-Banana 2. The original prompts were
+short ASCII text, so there is no evidence that Unicode or prompt length caused
+those failures.
 
-The evidence localizes the mismatch to the boundary between the advertised
-OAuth contract and downstream generation, rather than showing that Studio uses
-an invalid slug. A missing or incorrect gateway conversion is a plausible
-explanation, **not a proven root cause**: the gateway implementation is unavailable,
-and a quote does not exercise its generation path. Changing slugs to numeric IDs
-would contradict the current OAuth schema.
+Sources: [official subscription MCP documentation](https://www.hi3d.ai/mcp),
+[official image configuration](https://www.hi3d.ai/aigc/api/image-task/client-config),
+[official website application](https://www.hi3d.ai/workspace), plus authenticated
+read-only OAuth discovery and quotes. The website request wrapper uses JSON,
+web-session credentials and client metadata; Studio uses the documented OAuth
+MCP transport. Browser credentials or headers are not copied into OAuth calls.
+No generation endpoint was called during this investigation.
 
-## Studio behavior
+## What is still missing for a native fix
 
-The policy is shared by `quote_image_generation`, `generate_image`, `edit_image`
-and `text_to_3d`:
+No local serialization defect explaining 1003 has been demonstrated. A gateway
+conversion problem remains a hypothesis, not an established cause. To determine
+and repair it without spending credits, the provider needs to expose or inspect:
 
-- With no style, existing behavior remains unchanged.
-- `style_mode="native"` is the default. A nonempty native style can still be
-  quoted for diagnosis, but Studio returns `can_submit=false`, preserves the
-  provider's value in `upstream_can_submit`, and identifies
-  `submission_blocked_by="studio_native_style_guard"`.
-- A native-style submission raises `NATIVE_IMAGE_STYLE_UNVERIFIED` locally before
-  upload or any generation call. All five native selectors are guarded
-  conservatively; only two have historical failed-submission evidence.
-- `style_mode="prompt"` must be selected explicitly with a style. Studio appends
-  its own short visual description to the original prompt, omits the native
-  selector from the provider request, and exposes the effective prompt under
-  `style_handling`. This is an approximation, not the provider's native preset.
-- Quote and creation use the same style transformation. The augmented prompt
-  must fit the website's 1000-character limit; Studio rejects overflow instead
-  of silently truncating. The provider's OAuth schema advertises a looser limit.
-- References, model, aspect ratio and multiview choices are preserved. Image-edit
-  `presets` are a separate provider feature, not aliases for these style slugs.
-- No failed submission triggers an automatic switch, second submission or retry.
-  Existing task recovery and no-paid-retry protections remain in effect.
+1. The full downstream request and response for the existing failed trace IDs,
+   including the underlying error message that the gateway reduced to 1003.
+2. The gateway's native-style conversion and default handling: operation,
+   style value/type, image count, multiview, aspect ratio, reference inputs and
+   model mapping. These must be checked against the generator's actual contract.
+3. A documented validation-only route or no-charge fixture exercising that
+   conversion, or source access sufficient to reproduce the fault offline.
 
-Example **free quote**, which does not generate an image:
+The current advertised tool catalog has no documented validation-only generation
+operation. Neither `confirmed=false` nor an intentionally invalid generation
+request is a safe substitute. No such submission was attempted. No website
+account, paid Open API fallback or authentication change was used. Diagnostic
+trace IDs and raw records are retained privately; nothing was sent to support.
 
-```json
-{
-  "prompt": "A small mechanical owl on a plain background.",
-  "model_name": "Nano-Banana 2",
-  "style": "steampunk",
-  "style_mode": "prompt"
-}
-```
-
-Use the same style choices for a separately authorized generation. The mode
-does not make generation free or establish a quality guarantee. Do not select
-prompt mode automatically after a native submission has already failed.
-
-## Validation and limits
-
-The new nine-test regression suite failed on the previous implementation and
-passes with the policy. The full suite passes **134 tests**, with warnings treated as
-errors:
+## Reproducible local tests
 
 ```sh
 PYTHONPATH=src python -W error -m unittest discover -s tests -v
 ```
 
-Coverage includes all five selectors across three submitting handlers, guarding
-before uploads, guarded quote results, identical style transformation for quote
-and submission, preserved edit references, the text-to-3D sequence, invalid
-inputs, length overflow, unchanged no-style behavior, all four schemas, and no
-retry after a simulated provider rejection. Remote submissions in these tests
-are **mocks**, not paid end-to-end validation.
+The offline suite passes **134 tests**, including nine native-selector tests.
+The new suite first failed against 1.3.1, demonstrating the local regression.
+It now checks all five selectors, provider quote approval, image references,
+text-to-3D's first request, actual JSON byte serialization into a mocked HTTP
+opener (including Unicode), unchanged no-style behavior, separate edit presets,
+and propagation of provider rejection without retry or prompt fallback.
+Sockets are blocked in these tests. Creation responses are mocks, not proof of
+successful native generation. The previous [Blender results](maintenance-1.3.0.md)
+remain historical; no Blender code was changed in this investigation.
 
-Real MCP stdio checks used the executable configured in the client, with no
-`PYTHONPATH` override. All five prompt-style quotes were accepted at 4 points
-each, with the effective prompt preserved and no native selector sent. A native
-quote retained the provider's approval but exposed Studio's local block. Balance
-was unchanged; no generation was submitted.
-
-The final installed 1.3.1 package reports 60 tools and the four updated schemas;
-all 22 installed Python modules match the source. All 134 offline tests pass
-against the installed package under Python isolated mode. An independent check
-also reran the nine new regressions from the installed package successfully.
-The original project scene's SHA-256 remains unchanged. Reconnect existing MCP
-sessions to load the updated modules and tool schemas.
-
-The earlier [27 real-Blender tests](maintenance-1.3.0.md) remain dated evidence;
-this change does not modify Blender code and does not claim a new Blender run.
-Native preset generation, exact artistic equivalence and future provider
-availability remain unproven. The guard should only be relaxed with an updated
-supported contract and separately authorized successful submission evidence.
+The installed 1.3.2 package also passed the 134-test suite under Python isolated
+mode. Fresh stdio through the configured executable exposed 60 tools, native
+selectors on the four image entrypoints, and no `style_mode`. A real free quote
+preserved the native selector, original prompt and provider approval. Balance
+and the original scene hash were unchanged. No generation was submitted. Existing
+MCP connections need reconnecting to load the updated package and catalog.

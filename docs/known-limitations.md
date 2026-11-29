@@ -6,11 +6,10 @@ Dated evidence is in [operational validation](validation-2026-11-29.md),
 
 ## Hi3D cloud
 
-- Native 2D style presets via OAuth returned error `1003` in two real submissions.
-  Studio now blocks native preset submissions before upload and offers explicit
-  `style_mode="prompt"` as an approximation. Free quotes accept all five native
-  slugs, but that does not establish submission support. See the
-  [investigation, workaround and limits](oauth-image-styles.md).
+- Native 2D style presets via OAuth returned error `1003` in two historical
+  submissions. Native selectors are forwarded unchanged again in 1.3.2; the
+  blanket block and prompt substitute from 1.3.1 have been removed. The upstream
+  error remains unresolved. See the [evidence and missing diagnostics](oauth-image-styles.md).
 - The OAuth gateway may reject historical task reads. Cached recovery needs valid
   account history and, for files, a registered GLB. `allow_cached=false` requires
   a live response.

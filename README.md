@@ -285,8 +285,9 @@ balance checks, but not these guarded task operations.
 See the [individual 60-handler matrix](docs/coverage-1.3.0.md) for real operations,
 mocks and remaining limits.
 
-Current offline validation: **134 unit tests passed** after the
-[OAuth image-style safeguard](docs/oauth-image-styles.md). The earlier
+Current offline validation: **134 unit tests passed** after
+[restoring native image-style selectors](docs/oauth-image-styles.md). Native
+OAuth error 1003 remains unresolved. The earlier
 **27 real-Blender tests** are recorded in [the maintenance record](docs/maintenance-1.3.0.md).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for safe reproduction and test commands.

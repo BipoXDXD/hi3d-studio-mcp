@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hi3d-studio-mcp"
-version = "1.3.1"
+version = "1.3.2"
 description = "Subscription-only Hi3D Studio MCP server: hi3d.ai web session + OAuth 2.1 agent.hi3d.ai bridge + Blender 4.2+/5.x headless 3D/print/maker suite (zero paid Open API)."
 readme = "README.md"
 license = { text = "MIT" }

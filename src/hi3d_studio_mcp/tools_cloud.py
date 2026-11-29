@@ -14,9 +14,6 @@ import time
 from typing import Any
 
 from hi3d_studio_mcp.blender_driver import BlenderDriver
-from hi3d_studio_mcp.image_styles import (
-    STYLE_SCHEMA, STYLE_MODE_SCHEMA, prepare_image_style, annotate_image_style,
-)
 from hi3d_studio_mcp.oauth_bridge import Hi3DOAuthBridge
 from hi3d_studio_mcp.paths import WorkspaceContext
 from hi3d_studio_mcp.protocol import (
@@ -199,17 +196,15 @@ def build_cloud_tools(
         return oauth.call_tool("create_generation", {"quote_id": quote_id, "confirmed": True})
 
     def handle_quote_image_generation(args: dict[str, Any]) -> dict[str, Any]:
-        args, style_handling = prepare_image_style(args, submitting=False)
         payload = {k: v for k, v in args.items() if v is not None and k != "image_paths"}
         file_tokens = list(payload.get("file_tokens") or [])
         for img_path in args.get("image_paths") or []:
             file_tokens.append(oauth.upload_local_image(ctx.resolve_path(img_path, must_exist=True)))
         if file_tokens:
             payload["file_tokens"] = file_tokens
-        return annotate_image_style(oauth.call_tool("quote_image_generation", payload), style_handling)
+        return oauth.call_tool("quote_image_generation", payload)
 
     def handle_generate_image(args: dict[str, Any]) -> Any:
-        args, style_handling = prepare_image_style(args, submitting=True)
         prompt = args.get("prompt")
         if not prompt:
             raise ToolInputError("prompt is required")
@@ -236,7 +231,7 @@ def build_cloud_tools(
         if file_tokens:
             payload["file_tokens"] = file_tokens
 
-        res = annotate_image_style(oauth.call_tool("create_image_generation", payload, timeout_s=240), style_handling)
+        res = oauth.call_tool("create_image_generation", payload, timeout_s=240)
         task_id = res.get("task_id") or (res.get("task") or {}).get("task_id")
         # Optionally save returned images to disk
         out_dir = ctx.resolve_optional_out_dir(args.get("out"))
@@ -483,7 +478,6 @@ def build_cloud_tools(
 
     def handle_text_to_3d(args: dict[str, Any]) -> dict[str, Any]:
         """End-to-end subscription pipeline: 2D/multi-view concept -> poll 2D -> quote -> 3D v3.0 (+ optional poll/download)."""
-        args, style_handling = prepare_image_style(args, submitting=True)
         prompt = args.get("prompt")
         if not prompt:
             raise ToolInputError("prompt is required")
@@ -590,7 +584,6 @@ def build_cloud_tools(
 
             return {
                 "billing_source": "main_site_personal_points",
-                **({"style_handling": style_handling} if style_handling is not None else {}),
                 "image_task_id": img_task_id,
                 "generation_task_id": gen_task_id,
                 "quote": quote_res,
@@ -743,8 +736,7 @@ def build_cloud_tools(
                     "model_name": {"type": "string", "enum": ["Nano-Banana 2", "Nano-Banana-Pro", "Seedream v5.5", "GPT Image 2", "GPT Image 2.5"], "default": "Nano-Banana 2"},
                     "aspect_ratio": {"type": "string", "enum": ["1:1", "16:9", "9:16", "4:3", "3:4"], "default": "1:1"},
                     "multi_view": {"type": "boolean", "default": False},
-                    "style": STYLE_SCHEMA,
-                    "style_mode": STYLE_MODE_SCHEMA,
+                    "style": {"type": "string", "enum": ["", "stone-sculpture", "sci-fi-armor", "steampunk", "filigree-ivory", "urban-art"]},
                     "image_paths": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
                 },
                 "required": ["prompt"],
@@ -765,8 +757,7 @@ def build_cloud_tools(
                     "model_name": {"type": "string", "enum": ["Nano-Banana 2", "Nano-Banana-Pro", "Seedream v5.5", "GPT Image 2", "GPT Image 2.5"], "default": "Nano-Banana 2"},
                     "aspect_ratio": {"type": "string", "enum": ["1:1", "16:9", "9:16", "4:3", "3:4"], "default": "1:1"},
                     "multi_view": {"type": "boolean", "default": False},
-                    "style": STYLE_SCHEMA,
-                    "style_mode": STYLE_MODE_SCHEMA,
+                    "style": {"type": "string", "enum": ["", "stone-sculpture", "sci-fi-armor", "steampunk", "filigree-ivory", "urban-art"]},
                     "presets": {"type": "array", "items": {"type": "string"}},
                     "image_paths": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
                     "source_task_id": {"type": "string"},
@@ -786,8 +777,7 @@ def build_cloud_tools(
                 "type": "object",
                 "properties": {
                     "prompt": {"type": "string"},
-                    "style": STYLE_SCHEMA,
-                    "style_mode": STYLE_MODE_SCHEMA,
+                    "style": {"type": "string", "enum": ["", "stone-sculpture", "sci-fi-armor", "steampunk", "filigree-ivory", "urban-art"]},
                     "image_paths": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
                     "source_task_id": {"type": "string"},
                     "source_image_index": {"type": "integer", "minimum": 0, "maximum": 29},
@@ -988,8 +978,7 @@ def build_cloud_tools(
                     "confirmed": {"type": "boolean"},
                     "multi_view": {"type": "boolean", "default": True},
                     "image_model": {"type": "string", "enum": ["Nano-Banana 2", "Nano-Banana-Pro", "GPT Image 2", "GPT Image 2.5"], "default": "Nano-Banana 2"},
-                    "style": STYLE_SCHEMA,
-                    "style_mode": STYLE_MODE_SCHEMA,
+                    "style": {"type": "string", "enum": ["", "stone-sculpture", "sci-fi-armor", "steampunk", "filigree-ivory", "urban-art"]},
                     "version": {"type": "string", "enum": ["v3.0", "v2.1", "v2.0"], "default": "v3.0"},
                     "model_type": {"type": "string", "enum": ["high_quality", "master", "fast", "balanced"], "default": "high_quality"},
                     "generation_type": {"type": "string", "enum": ["model_with_texture", "model_only"], "default": "model_with_texture"},
