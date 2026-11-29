@@ -282,7 +282,10 @@ balance checks, but not these guarded task operations.
 
 ## Development & Testing
 
-Current maintenance validation: **122 offline unit tests + 20 real-Blender tests**
+See the [individual 60-handler matrix](docs/coverage-1.3.0.md) for real operations,
+mocks and remaining limits.
+
+Current maintenance validation: **125 offline unit tests + 27 real-Blender tests**
 passed locally for 1.3.0. See [the maintenance record](docs/maintenance-1.3.0.md).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for safe reproduction and test commands.

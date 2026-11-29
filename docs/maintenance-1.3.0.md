@@ -18,9 +18,10 @@ files; earlier dated documents remain historical evidence for their own commits.
 
 ## Results
 
-- **122 offline unit tests passed**, warnings treated as errors.
-- **20 real-Blender integration tests passed** in isolated temporary workspaces:
-  10 existing end-to-end tests and 10 scope regressions, including both new
+- **125 offline unit tests passed**, warnings treated as errors.
+- **27 real-Blender integration tests passed** in isolated temporary workspaces:
+  10 existing end-to-end tests, 10 scope regressions and seven additional direct
+  handler tests, including both new
   multi-scene export cases.
 - Version metadata and local documentation links passed the repository checker.
 - The first Windows CI run exposed a POSIX-only path assertion in an existing
@@ -67,3 +68,13 @@ without a demonstrated local correction. No paid operations were repeated in
 this round. There is no claim of exhaustive inputs, universal Blender/client
 compatibility, hardware certification or absence of every possible bug. See
 [known limitations](known-limitations.md) and [security boundaries](../SECURITY.md).
+
+## Installed runtime verification
+
+The existing configured package was updated in place to 1.3.0 without adding
+applications or dependencies. All 21 Python modules match the release source.
+A fresh process without PYTHONPATH reports 1.3.0 from site-packages, initializes
+MCP, returns 60 tools, rejects malformed Unicode/params safely and answers a
+subsequent ping. The [individual handler matrix](coverage-1.3.0.md) distinguishes
+real local execution from mocks and free native service calls. Existing client
+connections must reconnect to load changed Python modules.
