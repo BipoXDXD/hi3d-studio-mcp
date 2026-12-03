@@ -185,6 +185,7 @@ def build_blender_tools(
                 "apply_modifiers": bool(args.get("apply_modifiers", True)),
                 "objects": args.get("objects"),
                 "draco": bool(args.get("draco", False)),
+                "all_influences": bool(args.get("all_influences", True)),
                 "threemf_mode": args.get("threemf_mode", "single"),
                 "white_model": bool(args.get("white_model", False)),
             },
@@ -644,6 +645,10 @@ def build_blender_tools(
                     "apply_modifiers": {"type": "boolean", "default": True},
                     "objects": {"type": "array", "items": {"type": "string"}},
                     "draco": {"type": "boolean", "default": False},
+                    "all_influences": {
+                        "type": "boolean", "default": True,
+                        "description": "GLB/glTF: preserve all skin weights. Set false only for consumers requiring four influences; truncation may change deformation.",
+                    },
                     "threemf_mode": {"type": "string", "enum": ["single", "by_material"], "default": "single"},
                     "white_model": {"type": "boolean", "default": False},
                 },

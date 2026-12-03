@@ -881,6 +881,7 @@ def op_export(
     threemf_mode="single",
     white_model=False,
     include_armatures=True,
+    all_influences=True,
     **_,
 ):
     bpy = bpy_mod()
@@ -936,6 +937,9 @@ def op_export(
             export_apply=gltf_apply,
             export_skins=bool(armatures),
             export_def_bones=bool(armatures),
+            # Blender otherwise truncates skinning to four weights per vertex,
+            # changing deformation even when the skeleton survives the export.
+            export_all_influences=bool(all_influences),
             export_draco_mesh_compression_enable=bool(draco),
         )
     elif fmt == "obj":
@@ -1004,6 +1008,10 @@ def op_export(
     else:
         raise ValueError(f"unsupported export format {fmt}")
     res = {"path": path, "bytes": os.path.getsize(path), "format": fmt, "objects": [o.name for o in objs]}
+    if armatures and fmt in ("glb", "gltf"):
+        res["all_influences"] = bool(all_influences)
+        if not all_influences:
+            res["warning"] = "Skin weights limited to four influences; inspect deformation after importing into the target application."
     if armatures:
         res["armatures"] = [a.name for a in armatures]
     return res

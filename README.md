@@ -27,6 +27,28 @@ A local, subscription-only **Model Context Protocol (MCP)** stdio server for **H
 
 ## Validation and recovery
 
+[Real-call validation of all 60 tool names (1.3.5)](docs/validation-real-1.3.5.md):
+40 local tools, 11 free cloud tools, 6 paid generation/edit tools and 3 auth tools
+have real-call evidence, with no mocks counted. Each row states its tested scope;
+slicer detection, checkpoint listing and existing neural setup status are limited
+checks, not proof of every option. The consolidation identifies which evidence
+comes from 1.3.4 and which calls exercised the installed 1.3.5.
+
+See [paid-call safeguards and separate image/3D caps](docs/paid-call-safeguards-1.3.5.md)
+and the [earlier check with offline tests explicitly identified](docs/validation-60-tools-1.3.4.md).
+
+### Native image presets (1.3.4)
+
+For the five native text-to-image style presets, use `image_transport="web_native"`
+on `quote_image_generation`, then pass its `quote_id` and `confirmed=true` to
+`generate_image` on the same route. Studio sends the website's native numeric
+style ID, keeps the original prompt, and uses the same verified subscription
+account. Query and download with `oauth_get_task` / `get_task_outputs`.
+
+This route is selected before charging; it never retries a failed OAuth
+submission. OAuth remains the default and its upstream 1003 is not claimed fixed.
+See [the controlled comparison, usage and limits](docs/native-image-route-1.3.4.md).
+
 ### Validation and live task recovery
 
 [Operational validation and limitations (2026-11-29)](docs/validation-2026-11-29.md)
@@ -282,8 +304,18 @@ balance checks, but not these guarded task operations.
 
 ## Development & Testing
 
-Current maintenance validation: **122 offline unit tests + 20 real-Blender tests**
-passed locally for 1.3.0. See [the maintenance record](docs/maintenance-1.3.0.md).
+See the [individual 60-handler matrix](docs/coverage-1.3.0.md) for real operations,
+mocks and remaining limits.
+
+Version 1.3.3 adds [skin export and diagnostic regressions](docs/skin-export-and-diagnostics-1.3.3.md).
+Validation: **152 offline tests** and **13 real-Blender regressions** passed.
+GLB/glTF now preserves all skin influences by default; `all_influences=false`
+explicitly requests four-influence compatibility and may change deformation.
+
+The 1.3.2 offline validation recorded **134 unit tests passed** after
+[restoring native image-style selectors](docs/oauth-image-styles.md). Native
+OAuth error 1003 remains unresolved. The earlier
+**27 real-Blender tests** are recorded in [the maintenance record](docs/maintenance-1.3.0.md).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for safe reproduction and test commands.
 CI builds and installs a wheel, checks documentation and runs offline tests plus
@@ -307,6 +339,7 @@ PYTHONPATH=src python3 -m hi3d_studio_mcp --list-tools
 # Run optional local end-to-end Blender integration tests (requires Blender installed)
 PYTHONPATH=src python3 -m unittest tests/integration_blender_e2e.py -v
 PYTHONPATH=src python3 -m unittest tests/integration_scope_regressions.py -v
+PYTHONPATH=src python3 -m unittest discover -s tests -p integration_skin_export.py -v
 ```
 
 ---

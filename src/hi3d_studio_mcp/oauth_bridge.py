@@ -22,6 +22,7 @@ import json
 import mimetypes
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import sys
@@ -46,11 +47,76 @@ DEFAULT_FALLBACK_TOKEN_PATH = Path.home() / ".config" / "hi3d-studio-mcp" / "oau
 DEFAULT_SCOPES = "account:read generation:create task:read"
 
 
+def _diagnostic_fields(value: Any, depth: int = 0) -> dict[str, Any]:
+    """Select bounded correlation metadata; never copy free-form remote content.
+
+    Only data/upstream are traversed, at most two edges (seven objects).
+    Fixed key lookups also bound work for wide or cyclic input dictionaries.
+    Opaque IDs are not proof of provenance: only these named fields are trusted
+    as correlation IDs, with URL/JWT/cookie and non-ASCII syntax excluded.
+    """
+    if not isinstance(value, dict) or depth > 2:
+        return {}
+    selected: dict[str, Any] = {}
+    for key in ("request_id", "trace_id", "x-request-id", "x-trace-id",
+                "request-id", "trace-id", "traceparent", "cf-ray"):
+        item = value.get(key)
+        if not isinstance(item, str) or not 0 < len(item) <= 128:
+            continue
+        pattern = r"[A-Za-z0-9][A-Za-z0-9_-]*"
+        if key == "traceparent":
+            pattern = r"00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}"
+        elif key == "cf-ray":
+            pattern = r"[0-9a-fA-F]{16}(?:-[A-Z]{3})?"
+        if re.fullmatch(pattern, item):
+            selected[key] = item
+    for key in ("code", "upstream_code", "http_status", "upstream_http_status"):
+        item = value.get(key)
+        lower, upper = (100, 599) if "http_status" in key else (-(2**31), 2**31 - 1)
+        if type(item) is int and lower <= item <= upper:
+            selected[key] = item
+        elif key == "code" and item == "GATEWAY_REJECTED":
+            selected[key] = item
+    if depth < 2:
+        for key in ("data", "upstream"):
+            nested = _diagnostic_fields(value.get(key), depth + 1)
+            if nested:
+                selected[key] = nested
+    return selected
+
+
+def _diagnostic_error_text(
+    summary: str, *, status: Any = None, headers: Any = None,
+    rpc: Any = None, details: Any = None,
+) -> str:
+    """Render selected metadata in the text that the MCP error boundary emits."""
+    diagnostics = _diagnostic_fields({"http_status": status})
+    # HTTP headers can contribute only correlation IDs, never body codes/data.
+    selected_headers = _diagnostic_fields(headers)
+    for key in ("code", "upstream_code", "http_status", "upstream_http_status", "data", "upstream"):
+        selected_headers.pop(key, None)
+    for key, fields in (("headers", selected_headers),
+                        ("rpc", _diagnostic_fields(rpc)),
+                        ("tool", _diagnostic_fields(details))):
+        if fields:
+            diagnostics[key] = fields
+    return summary + "\nDiagnostics: " + json.dumps(diagnostics, sort_keys=True)
+
+
 class OAuthToolError(ToolError):
     """Remote tool failure with structured details for narrowly scoped recovery."""
 
-    def __init__(self, name: str, details: dict[str, Any], text: str) -> None:
-        super().__init__(f"Hi3D OAuth tool '{name}' failed: {text}")
+    def __init__(
+        self, name: str, details: dict[str, Any], text: str, *,
+        transport: dict[str, Any] | None = None,
+    ) -> None:
+        # Preserve historical service text and recovery details. Only the new
+        # diagnostics block is sanitized; this is not a sanitizer for that text.
+        transport = transport if isinstance(transport, dict) else {}
+        super().__init__(_diagnostic_error_text(
+            f"Hi3D OAuth tool '{name}' failed: {text}", status=transport.get("http_status"),
+            headers=transport.get("headers"), details=details,
+        ))
         self.tool_name = name
         self.details = details
 
@@ -629,17 +695,34 @@ class Hi3DOAuthBridge:
             self._ensure_session()
             return self._rpc(method, params, timeout_s=timeout_s, _retry_session=False)
         if status not in (200, 202):
-            raise ToolError(
+            raise ToolError(_diagnostic_error_text(
                 f"agent.hi3d.ai/mcp returned HTTP {status}: "
-                f"{raw.decode('utf-8', errors='replace')[:500]}"
-            )
+                f"{raw.decode('utf-8', errors='replace')[:500]}",
+                status=status, headers=resp_headers,
+            ))
         if "mcp-session-id" in resp_headers:
             self._session_id = resp_headers["mcp-session-id"]
-        msg = _parse_mcp_http_payload(resp_headers.get("content-type", ""), raw)
+        try:
+            msg = _parse_mcp_http_payload(resp_headers.get("content-type", ""), raw)
+        except ToolError as exc:
+            raise ToolError(_diagnostic_error_text(
+                str(exc), status=status, headers=resp_headers,
+            )) from None
         if "error" in msg:
             err = msg["error"]
-            raise ToolError(f"agent.hi3d.ai/mcp error {err.get('code')}: {err.get('message')}")
-        return msg.get("result", msg)
+            raise ToolError(_diagnostic_error_text(
+                f"agent.hi3d.ai/mcp error {err.get('code')}: {err.get('message')}",
+                status=status, headers=resp_headers, rpc=err,
+            ))
+        result = msg.get("result", msg)
+        if isinstance(result, dict) and result.get("isError"):
+            result = dict(result)
+            # Overwrite any upstream field of this name; it is local transport
+            # metadata only, filtered again before rendering an exception.
+            result["_studio_error_transport"] = {
+                "http_status": status, "headers": _diagnostic_fields(resp_headers),
+            }
+        return result
 
     def _ensure_session(self) -> None:
         if self._session_id is not None:
@@ -677,7 +760,10 @@ class Hi3DOAuthBridge:
                             break
                     except (ValueError, TypeError):
                         continue
-            raise OAuthToolError(name, details, ' '.join(texts).strip())
+            raise OAuthToolError(
+                name, details, ' '.join(texts).strip(),
+                transport=res.get("_studio_error_transport"),
+            )
         parsed: dict[str, Any] = {"raw_content": res.get("content", [])}
         structured = res.get("structuredContent")
         texts = [c.get("text", "") for c in res.get("content", []) if c.get("type") == "text"]

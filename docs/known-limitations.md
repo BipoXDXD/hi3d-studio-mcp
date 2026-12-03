@@ -6,9 +6,14 @@ Dated evidence is in [operational validation](validation-2026-11-29.md),
 
 ## Hi3D cloud
 
-- Native 2D style presets via OAuth returned error `1003` in two real submissions.
-  Prompt-described style worked but does not validate the preset selector. A local
-  fix for the provider's contract has not been demonstrated.
+- Studio 1.3.4 provides an explicit [website-native image route](native-image-route-1.3.4.md)
+  for numeric style presets: use `image_transport="web_native"` on both quote and
+  generation. This uses the same subscription account and requires its existing
+  web session. It is not a change to the provider's remote OAuth gateway.
+- Native 2D style presets via OAuth returned error `1003` in two historical
+  submissions. Native selectors are forwarded unchanged again in 1.3.2; the
+  blanket block and prompt substitute from 1.3.1 have been removed. The upstream
+  error remains unresolved. See the [evidence and missing diagnostics](oauth-image-styles.md).
 - The OAuth gateway may reject historical task reads. Cached recovery needs valid
   account history and, for files, a registered GLB. `allow_cached=false` requires
   a live response.
@@ -30,6 +35,10 @@ Dated evidence is in [operational validation](validation-2026-11-29.md),
   not run paid generations or certify printing/embroidery hardware.
 - Rigging and retopology success do not guarantee artistic quality, exact counts,
   printability of every input or fit of physical connectors.
+- Automatic rig weights can deform loose garments poorly and need asset-specific
+  repair. GLB/glTF now preserves all influences by default; consumers limited to
+  four influences need explicit compatibility export and visual inspection.
+  See [the rig/export regressions](skin-export-and-diagnostics-1.3.3.md).
 - Slicer handoff requires an installed application. It does not install one or
   validate G-code. Optional neural/rendering dependencies need installation approval.
 - Path confinement is not a sandbox; see [Security](../SECURITY.md).

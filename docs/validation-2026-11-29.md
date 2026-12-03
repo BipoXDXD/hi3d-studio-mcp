@@ -1,5 +1,9 @@
 # Validação operacional e limitações — 29/11/2026
 
+A [checagem individual atual da versão 1.3.4](validation-60-tools-1.3.4.md)
+distingue 40 operações locais reais, 12 consultas gratuitas e 8 verificações
+offline. A matriz abaixo preserva o registro histórico anterior.
+
 A [revalidação independente](revalidation-2026-11-29.md) registra a repetição das
 suítes existentes, a correspondência do pacote instalado com o código publicado
 e o CI. Não repete as operações pagas nem amplia a cobertura da matriz abaixo.
