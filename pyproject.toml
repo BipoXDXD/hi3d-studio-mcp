@@ -35,7 +35,7 @@ classifiers = [
   "Programming Language :: Python :: 3.14",
   "Topic :: Multimedia :: Graphics :: 3D Modeling",
 ]
-dependencies = ["Pillow>=10.0,<13"]
+dependencies = ["Pillow>=10.0,<14"]
 
 [project.urls]
 Homepage = "https://github.com/BipoXDXD/hi3d-studio-mcp"
